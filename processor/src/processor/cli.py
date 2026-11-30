@@ -1,0 +1,163 @@
+"""Processor CLI — end-to-end pipeline.
+
+    python -m processor.cli --input materials/ --output packages/course.zip \
+        [--course-hint "PPT Perform Physical and Mechanical Tests, 20 x 5h"] \
+        [--dry-plan]
+
+Stages: ingest -> extract -> plan -> convert (with validation retry)
+        -> validate package -> package ZIP (MD + media + context.json).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import __version__
+from .config import settings
+from .models import PipelineReport, SourceDoc
+
+
+def _extract_inputs(path: str | Path) -> list[SourceDoc]:
+    """PDF/DOCX/PPTX files, or a ZIP of them."""
+    from .extract import ingest
+
+    p = Path(path)
+    if p.is_dir():
+        files = sorted(
+            f for f in p.iterdir()
+            if f.suffix.lower() in (".pdf", ".docx", ".pptx")
+        )
+    elif p.suffix.lower() == ".zip":
+        import zipfile
+
+        tmp = p.parent / f".extract-{p.stem}"
+        tmp.mkdir(exist_ok=True)
+        with zipfile.ZipFile(p) as z:
+            names = [n for n in z.namelist() if n.lower().endswith((".pdf", ".docx", ".pptx"))]
+            if not names:
+                raise SystemExit("no pdf/docx/pptx files inside the ZIP")
+            z.extractall(tmp)
+            files = sorted(tmp.glob("**/*.[pP][dD][fF]") + tmp.glob("**/*.docx") + tmp.glob("**/*.pptx"))
+    else:
+        files = [p]
+    if not files:
+        raise SystemExit("no input documents found (pdf/docx/pptx)")
+    return ingest([str(f) for f in files])
+
+
+def run_pipeline(
+    input_path: str,
+    output_zip: str,
+    course_hint: str = "",
+    dry_plan: bool = False,
+) -> PipelineReport:
+    started = datetime.now(timezone.utc).isoformat()
+    docs = _extract_inputs(input_path)
+    print(f"[1/5] ingested {len(docs)} document(s)", file=sys.stderr)
+    for d in docs:
+        print(f"      {d.filename}: {len(d.sections)} sections, {len(d.images)} images ({d.extraction})", file=sys.stderr)
+
+    if dry_plan:
+        from .convert import plan_course
+
+        plan = plan_course(docs, course_hint)
+        print(f"[2/5] DRY PLAN (no conversion) — {len(plan.sessions)} session(s):", file=sys.stderr)
+        for s in plan.sessions:
+            print(f"      {s.file}: {s.title} (pos {s.position}) — {len(s.pages)} pages", file=sys.stderr)
+            for p in s.pages:
+                print(f"        {p.order}. [{p.type}] {p.title}", file=sys.stderr)
+        return PipelineReport(
+            course=plan.course_title, model=settings.openai_deployment,
+            prompt_version=f"{__version__}/{started}", started=started,
+            finished=datetime.now(timezone.utc).isoformat(),
+            docs=[d.filename for d in docs],
+            warnings=plan.warnings,
+        )
+
+    from .convert import plan_course, convert_page, PageConversionError
+    from .package import build_package
+    from .validate import validate_package
+    from .config import settings as st
+
+    print("[2/5] planning course ...", file=sys.stderr)
+    plan = plan_course(docs, course_hint)
+    for w in plan.warnings:
+        print(f"      warning: {w}", file=sys.stderr)
+
+    media_manifest = sorted({i.suggested_name for i in d.images for d in docs})
+    pages_by_file: dict[str, list[str]] = {}
+    retries = 0
+
+    print(f"[3/5] converting {sum(len(s.pages) for s in plan.sessions)} pages ...", file=sys.stderr)
+    for s in plan.sessions:
+        blocks = []
+        for p in s.pages:
+            md, n = convert_page(plan, s, p, docs, media_manifest)
+            retries += n
+            blocks.append(md)
+            print(f"      {s.file} #{p.order} [{p.type}] {p.title}  (retries: {n})", file=sys.stderr)
+        pages_by_file[s.file] = blocks
+
+    workdir = Path(output_zip).parent / f".validate-{Path(output_zip).stem}"
+    workdir.mkdir(parents=True, exist_ok=True)
+    for fname, blocks in pages_by_file.items():
+        (workdir / fname).write_text(
+            f"<!-- CANVAS_MODULE_START -->\nMODULE_TITLE: x\nMODULE_CODE: x\nMODULE_POSITION: 1\n<!-- CANVAS_MODULE_END -->\n\n"
+            + "\n\n".join(blocks),
+            encoding="utf-8",
+        )
+    media_dir = workdir / "media"
+    media_dir.mkdir(exist_ok=True)
+    seen = set()
+    for img in (d.images for d in docs):
+        for i in img:
+            if i.suggested_name not in seen:
+                seen.add(i.suggested_name)
+                (media_dir / i.suggested_name).write_bytes(i.blob)
+
+    print("[4/5] validating package ...", file=sys.stderr)
+    issues = validate_package(workdir, media_dir)
+    errors = [i for i in issues if i.severity == "error"]
+    for i in issues:
+        print(f"      [{i.severity}] {i.file}/{i.page} {i.rule}: {i.message}", file=sys.stderr)
+    if errors:
+        raise SystemExit(f"validation failed with {len(errors)} error(s) — see above; no package emitted")
+
+    import shutil
+
+    report = PipelineReport(
+        course=plan.course_title,
+        model=settings.openai_deployment,
+        prompt_version=f"{__version__}/{started}",
+        started=started,
+        finished=datetime.now(timezone.utc).isoformat(),
+        docs=[d.filename for d in docs],
+        files=sorted(pages_by_file.keys()),
+        media=sorted(seen),
+        issues=issues,
+        retries=retries,
+    )
+    out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict())
+    shutil.rmtree(workdir, ignore_errors=True)
+    print(f"[5/5] package written: {out} ({out.stat().st_size:,} bytes)", file=sys.stderr)
+    return report
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="course-converter processor")
+    ap.add_argument("--input", required=True, help="folder or ZIP with pdf/docx/pptx")
+    ap.add_argument("--output", default="packages/course.zip")
+    ap.add_argument("--course-hint", default="", help="course title/shape hint for the planner")
+    ap.add_argument("--dry-plan", action="store_true", help="stop after the course plan (no page conversion)")
+    args = ap.parse_args()
+
+    report = run_pipeline(args.input, args.output, args.course_hint, args.dry_plan)
+    print(json.dumps(report.to_dict(), indent=2))
+
+
+if __name__ == "__main__":
+    main()

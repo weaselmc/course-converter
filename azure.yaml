@@ -1,0 +1,23 @@
+# azure.yaml — Azure Developer CLI entry point
+#
+#   azd init
+#   azd env set AZURE_OPENAI_RG <rg>
+#   azd env set AZURE_OPENAI_NAME <resource>
+#   azd env set AZURE_DI_RG <rg>
+#   azd env set AZURE_DI_NAME <resource>
+#   azd up          # provisions infra + deploys the app
+#
+name: course-converter
+resources:
+  infra:
+    path: infra/main.bicep
+    params:
+      environment: ${AZURE_ENV:-dev}
+      openaiResourceGroup: ${AZURE_OPENAI_RG}
+      openaiResourceName: ${AZURE_OPENAI_NAME}
+      diResourceGroup: ${AZURE_DI_RG}
+      diResourceName: ${AZURE_DI_NAME}
+
+# App deployment is a zip deploy (App Service Python stack):
+#   1. build the app directory (see docs/DEPLOYMENT.md)
+#   2. az webapp deploy --name <app> --src <zip> --type zip

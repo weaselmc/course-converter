@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "course-converter-processor"
+version = "0.1.0"
+description = "Automated Processor: raw course docs -> Canvas-ready MD package (ZIP + context.json)"
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.35",
+    "azure-ai-documentintelligence>=1.0.0",
+    "azure-identity>=1.15",
+    "python-docx>=1.1",
+    "python-pptx>=0.6.23",
+    "pydantic>=2.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+course-processor = "processor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

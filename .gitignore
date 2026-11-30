@@ -1,0 +1,28 @@
+# Secrets — never commit
+.env
+*.token
+include.py
+*.pem
+*.pfx
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Work products (contain course content + tokens in logs — keep local)
+packages/
+jobs/
+*.zip
+!infra/*.zip
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
