@@ -14,22 +14,30 @@
     <div class="brand-mark big">CC</div>
     <h1>Course Converter</h1>
     <p class="hint">TAFE course material → Canvas-ready Markdown.<br>
-    Sign in with your TAFE email and passphrase.</p>
+    Sign in with a one-time code sent to your TAFE email.</p>
     <form id="login-form" autocomplete="off">
       <label class="field">
         <span>TAFE email</span>
         <input class="input" id="login-email" type="email" required autocomplete="off"
                placeholder="you@nmtafe.wa.edu.au">
       </label>
-      <label class="field">
-        <span>Passphrase</span>
-        <input class="input" id="login-pass" type="password" required
-               placeholder="your passphrase">
-      </label>
       <div class="error" id="login-error" hidden></div>
-      <button class="btn primary block" id="login-go" type="submit">Sign in</button>
+      <button class="btn primary block" id="login-go" type="submit">Send sign-in code</button>
     </form>
-    <p class="login-foot" id="login-foot"></p>
+
+    <!-- Step 2: enter the code (revealed after “Send sign-in code”) -->
+    <form id="code-form" autocomplete="off" hidden>
+      <label class="field">
+        <span>Sign-in code</span>
+        <input class="input" id="login-code" inputmode="numeric" autocomplete="one-time-code"
+               placeholder="6-digit code" maxlength="8">
+      </label>
+      <div class="error" id="code-error" hidden></div>
+      <button class="btn primary block" id="code-go" type="submit">Sign in</button>
+      <button class="btn block" id="resend-btn" type="button">Resend code</button>
+    </form>
+
+    <p class="login-foot" id="login-foot">Only @nmtafe.wa.edu.au addresses can sign in.</p>
   </div>
 </div>
 

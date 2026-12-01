@@ -1,48 +1,26 @@
-"""Local user database — approved users + passphrase verification.
+"""Optional approved-email allow-list (a second gate on top of the domain check).
 
-This is the auth path for when you do NOT have a Microsoft Entra app
-registration (so no platform SSO). It is an explicit allow-list: only the
-email addresses listed here can sign in, each with their own passphrase.
+The primary login gate is the domain restriction + a magic code proving mailbox
+control. This module adds an OPTIONAL allow-list: if a user list is configured
+(USERS_JSON app setting, or USERS_FILE in dev), only those emails may sign in.
+If no list is configured, ANY address in the allowed domain may sign in (they
+still must pass the magic-code step).
 
-Security model
---------------
-- Passphrases are NEVER stored in plain text. Each user has a random salt and
-  a PBKDF2-HMAC-SHA256 digest (600k iterations — OWASP minimum). An attacker
-  who obtains the user list gets salted hashes, not passwords.
-- Lookup and comparison are constant-time (hmac.compare_digest) to avoid
-  trivial timing leaks.
-- The list itself is small (dozens of TAFE staff) and lives in app settings
-  (USERS_JSON) on Azure or a local file (USERS_FILE) in dev — chosen so it
-  survives redeploys without extra infrastructure.
-- This is a barrier + per-person attribution, not cryptographic identity
-  verification. It is only as strong as keeping the passphrases secret.
-
-The list shape (JSON array) is:
-    [
-      {"email": "someone@nmtafe.wa.edu.au", "name": "Someone",
-       "salt": "<b64>", "hash": "<b64>", "active": true},
-      ...
-    ]
+Accepted shapes (JSON array):
+    ["someone@nmtafe.wa.edu.au", "other@nmtafe.wa.edu.au"]
+    [{"email": "someone@nmtafe.wa.edu.au", "name": "...", "active": true}, ...]
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
 import json
 import os
 from typing import Any
 
 from .config import settings
 
-PBKDF2_ITERATIONS = 600_000
-_ALG = "sha256"
 
-
-# ────────────────────────── load ──────────────────────────
-
-def _load() -> list[dict]:
-    """Return the user list from USERS_JSON, then USERS_FILE, else []."""
+def _load_raw() -> list[Any] | None:
+    """Return the raw list from config, or None if no allow-list is set."""
     raw = (settings.users_json or "").strip()
     if raw:
         try:
@@ -58,77 +36,41 @@ def _load() -> list[dict]:
             return data if isinstance(data, list) else []
         except (json.JSONDecodeError, OSError):
             return []
-    return []
+    return None  # no allow-list configured
 
 
-# ────────────────────────── hashing ──────────────────────────
-
-def make_salt() -> str:
-    """Random 128-bit salt, base64-encoded."""
-    return base64.b64encode(os.urandom(16)).decode("ascii")
+def configured() -> bool:
+    """True if an allow-list is present (even if empty)."""
+    return _load_raw() is not None
 
 
-def hash_passphrase(passphrase: str, salt_b64: str) -> str:
-    """PBKDF2-HMAC-SHA256(passphrase, salt, 600k) -> base64 digest."""
-    salt = base64.b64decode(salt_b64)
-    dk = hashlib.pbkdf2_hmac(_ALG, passphrase.encode("utf-8"), salt, PBKDF2_ITERATIONS)
-    return base64.b64encode(dk).decode("ascii")
-
-
-def make_credentials(passphrase: str) -> tuple[str, str]:
-    """Return (salt_b64, hash_b64) for a new passphrase."""
-    salt = make_salt()
-    return salt, hash_passphrase(passphrase, salt)
-
-
-# ────────────────────────── lookups ──────────────────────────
-
-def _norm(email: str) -> str:
-    return (email or "").strip().lower()
-
-
-def find(email: str) -> dict[str, Any] | None:
-    """Return the raw user record for an email (case-insensitive), or None."""
-    e = _norm(email)
-    for u in _load():
-        if isinstance(u, dict) and _norm(u.get("email")) == e:
-            return u
-    return None
-
-
-def verify(email: str, passphrase: str) -> dict[str, Any] | None:
-    """Return the user record if email+passphrase are valid and active."""
-    u = find(email)
-    if u is None or not u.get("active", True):
-        return None
-    salt = u.get("salt") or ""
-    expected = u.get("hash") or ""
-    if not salt or not expected:
-        return None
-    try:
-        actual = hash_passphrase(passphrase, salt)
-    except Exception:  # noqa: BLE001 — malformed salt; reject
-        return None
-    if hmac.compare_digest(expected, actual):
-        return u
-    return None
-
-
-def list_users() -> list[dict[str, Any]]:
-    """Non-secret projection of the user list (for admin listing)."""
-    out = []
-    for u in _load():
-        if not isinstance(u, dict):
-            continue
-        out.append(
-            {
-                "email": (u.get("email") or "").strip(),
-                "name": (u.get("name") or "").strip(),
-                "active": bool(u.get("active", True)),
-            }
-        )
+def _emails() -> set[str]:
+    data = _load_raw()
+    if data is None:
+        return set()
+    out: set[str] = set()
+    for item in data:
+        if isinstance(item, str):
+            e = item.strip().lower()
+            if e:
+                out.add(e)
+        elif isinstance(item, dict):
+            e = (item.get("email") or "").strip().lower()
+            active = item.get("active", True)
+            if e and active:
+                out.add(e)
     return out
 
 
-def active_count() -> int:
-    return sum(1 for u in _load() if isinstance(u, dict) and u.get("active", True))
+def is_allowed(email: str) -> bool:
+    """Gate: no allow-list -> allow; allow-list set -> email must be in it."""
+    e = (email or "").strip().lower()
+    if not e:
+        return False
+    if not configured():
+        return True
+    return e in _emails()
+
+
+def list_allowed() -> list[str]:
+    return sorted(_emails())

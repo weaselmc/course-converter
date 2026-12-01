@@ -81,15 +81,18 @@ def parse_client_principal(header_value: str | None) -> AuthContext | None:
 
 
 def _from_session(request: Request) -> AuthContext | None:
-    """Resolve identity from the local-user-database session cookie."""
+    """Resolve identity from the magic-code session cookie."""
     token = request.cookies.get(settings.session_cookie_name)
     got = sessions.validate_token(token)
     if not got:
         return None
     email, name = got
-    # The user may have been removed/deactivated since the cookie was minted.
-    u = userstore.find(email)
-    if u is None or not u.get("active", True):
+    # Re-check policy in case the domain/allow-list changed since the cookie was minted.
+    e = email.lower()
+    dom = (settings.login_allowed_domain or "").strip().lower()
+    if dom and not e.endswith("@" + dom):
+        return None
+    if not userstore.is_allowed(email):
         return None
     return AuthContext(upn=email, name=name or email, method="local")
 
@@ -121,7 +124,7 @@ async def require_auth(request: Request) -> AuthContext:
     if ctx is None:
         raise HTTPException(
             401,
-            "not signed in — enter your TAFE email and passphrase on the login page",
+            "not signed in — enter your TAFE email and the sign-in code sent to it",
         )
     return ctx
 

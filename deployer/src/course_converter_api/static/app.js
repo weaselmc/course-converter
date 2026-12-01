@@ -188,26 +188,82 @@ function showLogin() {
   if (email) setTimeout(() => email.focus(), 50);
 }
 
+/* Step 1: send the code */
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   hideErr("login-error");
   const email = $("login-email").value.trim();
-  const pass = $("login-pass").value;
   const btn = $("login-go");
   btn.disabled = true;
   try {
-    const res = await fetch("/api/v1/login", {
+    const res = await fetch("/api/v1/login/request", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, passphrase: pass }),
+      body: JSON.stringify({ email }),
     });
     if (!res.ok) {
-      let msg = "sign-in failed";
+      let msg = "could not send the code";
       try { const b = await res.json(); if (b && b.detail) msg = typeof b.detail === "string" ? b.detail : JSON.stringify(b.detail); } catch {}
       showErr("login-error", msg);
       return;
     }
+    $("login-go").textContent = "Code sent ✓";
+    $("code-form").hidden = false;
+    const foot = $("login-foot");
+    if (foot) foot.textContent = "Check your email — enter the 6-digit code to sign in.";
+    setTimeout(() => { const c = $("login-code"); if (c) c.focus(); }, 50);
+  } catch {
+    showErr("login-error", "network error — please try again");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* Step 2: verify the code */
+$("code-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideErr("code-error");
+  const email = $("login-email").value.trim();
+  const code = $("login-code").value.trim();
+  const btn = $("code-go");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/v1/login/verify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, code }),
+    });
+    if (!res.ok) {
+      let msg = "sign-in failed";
+      try { const b = await res.json(); if (b && b.detail) msg = typeof b.detail === "string" ? b.detail : JSON.stringify(b.detail); } catch {}
+      showErr("code-error", msg);
+      return;
+    }
     window.location.reload();
+  } catch {
+    showErr("code-error", "network error — please try again");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("resend-btn").addEventListener("click", async (e) => {
+  e.preventDefault();
+  hideErr("login-error");
+  const email = $("login-email").value.trim();
+  const btn = $("resend-btn");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/v1/login/request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) {
+      let msg = "could not resend the code";
+      try { const b = await res.json(); if (b && b.detail) msg = typeof b.detail === "string" ? b.detail : JSON.stringify(b.detail); } catch {}
+      showErr("login-error", msg);
+    }
   } catch {
     showErr("login-error", "network error — please try again");
   } finally {

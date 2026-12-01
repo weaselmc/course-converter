@@ -1,48 +1,131 @@
-"""Login / logout — local user database (email + passphrase).
+"""Magic-code (passwordless) login — domain restriction + one-time email code.
 
-- ``POST /api/v1/login``   {email, passphrase} -> validate, set session cookie
-- ``POST /api/v1/logout``  -> clear the session cookie
-- ``GET  /api/v1/session`` -> who is signed in (for the UI to toggle views)
+Flow:
+  POST /api/v1/login/request  {email}
+     -> email must end in LOGIN_ALLOWED_DOMAIN (default nmtafe.wa.edu.au)
+     -> (optionally) must be in the allow-list if one is configured
+     -> generate a 6-digit code, store it (TTL + attempt limit), send it by
+        email (MAIL_BACKEND), return "check your email"
+  POST /api/v1/login/verify   {email, code}
+     -> validate the code (pending, unexpired, attempts left, matches)
+     -> create a signed session cookie, return ok
+  POST /api/v1/logout         -> clear the session
+  GET  /api/v1/session        -> who is signed in
 
-Login is rate-limited (per email+IP) to blunt passphrase brute-forcing.
-Errors are deliberately generic ("invalid email or passphrase") so the
-endpoint does not reveal which emails are on the allow-list.
+The code is single-use and short-lived. Receiving the email is the proof that
+the person controls the mailbox (valid address + access) — the whole point of
+the passwordless flow.
 """
 from __future__ import annotations
 
+import secrets
+import threading
 import time
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import sessions, userstore
+from .. import mailer, sessions, userstore
 from ..config import settings
 
 router = APIRouter(prefix="/api/v1", tags=["login"])
 
-# ── simple in-memory login throttle ──────────────────────────
-_attempts: dict[str, list[float]] = {}
-_MAX_ATTEMPTS = 5
-_WINDOW_S = 300  # 5 minutes
+# ── in-memory code store + throttles (single-process; codes are short-lived) ──
+_codes: dict[str, dict] = {}
+_code_lock = threading.Lock()
+_req_attempts: dict[str, list[float]] = {}
 
 
-def _throttle_ok(key: str) -> bool:
+def _norm(e: str) -> str:
+    return (e or "").strip().lower()
+
+
+def _domain_ok(email: str) -> bool:
+    e = _norm(email)
+    dom = (settings.login_allowed_domain or "").strip().lower()
+    if not dom:
+        return True
+    return e.endswith("@" + dom)
+
+
+def _gen_code() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+class EmailBody(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
+class VerifyBody(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    code: str = Field(min_length=4, max_length=8)
+
+
+def _check_authorized(email: str) -> None:
+    if not email or "@" not in email:
+        raise HTTPException(400, "enter a valid email address")
+    if not _domain_ok(email):
+        raise HTTPException(400, f"only @{(settings.login_allowed_domain)} addresses can sign in")
+    if not userstore.is_allowed(email):
+        raise HTTPException(403, "this account is not authorized to use the Course Converter")
+
+
+@router.post("/login/request")
+def login_request(body: EmailBody, request: Request) -> dict:
+    email = _norm(body.email)
+    _check_authorized(email)
+
+    # throttle code requests per email+ip
+    ip = request.client.host if request.client else ""
+    key = f"{email}|{ip}"
     now = time.time()
-    live = [t for t in _attempts.get(key, []) if now - t < _WINDOW_S]
-    if len(live) >= _MAX_ATTEMPTS:
-        _attempts[key] = live
-        return False
+    win = settings.login_request_window_seconds
+    maxn = settings.login_request_max_per_window
+    live = [t for t in _req_attempts.get(key, []) if now - t < win]
+    if len(live) >= maxn:
+        raise HTTPException(429, "too many code requests — wait a few minutes and try again")
     live.append(now)
-    _attempts[key] = live
-    return True
+    _req_attempts[key] = live
+
+    code = _gen_code()
+    with _code_lock:
+        _codes[email] = {
+            "code": code,
+            "exp": int(time.time()) + settings.login_code_ttl_seconds,
+            "attempts": 0,
+        }
+    try:
+        mailer.send_verification_email(email, code)
+    except Exception:  # noqa: BLE001 — delivery failed
+        with _code_lock:
+            _codes.pop(email, None)
+        raise HTTPException(502, "could not send the verification email — try again in a moment")
+
+    return {"ok": True, "sent": True, "email": email, "message": "check your email for the sign-in code"}
 
 
-class LoginBody(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
-    passphrase: str = Field(min_length=4, max_length=256)
+@router.post("/login/verify")
+def login_verify(body: VerifyBody, request: Request, response: Response) -> dict:
+    email = _norm(body.email)
+    _check_authorized(email)
+    entered = body.code.strip()
 
+    with _code_lock:
+        rec = _codes.get(email)
+        if rec is None:
+            raise HTTPException(401, "no code pending — request a new one")
+        if rec["attempts"] >= settings.login_code_max_attempts:
+            _codes.pop(email, None)
+            raise HTTPException(401, "too many attempts — request a new code")
+        if int(time.time()) > rec["exp"]:
+            _codes.pop(email, None)
+            raise HTTPException(401, "code expired — request a new one")
+        if not secrets.compare_digest(rec["code"], entered):
+            rec["attempts"] += 1
+            raise HTTPException(401, "incorrect code")
+        del _codes[email]  # single-use
 
-def _set_cookie(response: Response, token: str, secure: bool) -> None:
+    token = sessions.create_token(email, "")
     response.set_cookie(
         settings.session_cookie_name,
         token,
@@ -50,23 +133,9 @@ def _set_cookie(response: Response, token: str, secure: bool) -> None:
         httponly=True,
         samesite="lax",
         path="/",
-        secure=secure,
+        secure=(request.url.scheme == "https"),
     )
-
-
-@router.post("/login")
-def login(body: LoginBody, request: Request, response: Response) -> dict:
-    email = body.email.strip()
-    key = f"{email.lower()}|{(request.client.host if request.client else '')}"
-    if not _throttle_ok(key):
-        raise HTTPException(429, "too many sign-in attempts — wait a few minutes and try again")
-    u = userstore.verify(email, body.passphrase)
-    if u is None:
-        # Same message whether the email is unknown or the passphrase is wrong.
-        raise HTTPException(401, "invalid email or passphrase")
-    token = sessions.create_token(u.get("email", email), u.get("name", ""))
-    _set_cookie(response, token, secure=(request.url.scheme == "https"))
-    return {"ok": True, "email": u.get("email", email), "name": u.get("name", "")}
+    return {"ok": True, "email": email, "message": "signed in"}
 
 
 @router.post("/logout")
@@ -81,6 +150,4 @@ def session_info(request: Request) -> dict:
     if not got:
         return {"signed_in": False}
     email, name = got
-    u = userstore.find(email)
-    active = bool(u and u.get("active", True))
-    return {"signed_in": active, "email": email, "name": name, "active": active}
+    return {"signed_in": True, "email": email, "name": name}

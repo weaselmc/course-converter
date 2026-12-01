@@ -30,13 +30,13 @@ class Settings(BaseSettings):
     # When auth is not required, this identity is used for audit trails.
     dev_user: str = "dev-user"
 
-    # Local user database (login gate) — the primary auth path when you do
-    # NOT have a Microsoft Entra app registration. An explicit allow-list of
-    # approved users; each has their own passphrase (PBKDF2-hashed, never
-    # stored in plain text).
-    #   USERS_JSON  -> inline JSON array (app setting; survives redeploys)
+    # Optional approved-email allow-list (a SECOND gate on top of the domain
+    # restriction + magic code). By default ANY @nmtafe.wa.edu.au address may
+    # sign in (they still must receive the code); set one of these to restrict
+    # to specific people.
+    #   USERS_JSON  -> inline JSON array of emails (app setting; survives redeploys)
     #   USERS_FILE  -> path to a JSON array file (local dev)
-    # Shape: [{"email","name","salt","hash","active"}]
+    # Shape: ["a@nmtafe.wa.edu.au", ...] or [{"email","name","active"}, ...]
     users_json: str = ""
     users_file: str = ""
     # Signed session cookie (stateless HMAC). SESSION_SECRET shares the key
@@ -45,6 +45,31 @@ class Settings(BaseSettings):
     session_secret: str = ""
     session_cookie_name: str = "cc_session"
     session_max_age_seconds: int = 43200  # 12 hours
+
+    # ── Magic-code (passwordless) login ──────────────────────────
+    # Only emails ending in this domain may sign in (the TAFE tenant).
+    login_allowed_domain: str = "nmtafe.wa.edu.au"
+    # One-time code lifetime + max verify attempts before a new code is needed.
+    login_code_ttl_seconds: int = 600      # 10 minutes
+    login_code_max_attempts: int = 5
+    login_request_max_per_window: int = 5  # request throttling
+    login_request_window_seconds: int = 600
+
+    # Email delivery for the verification code (MAIL_BACKEND).
+    #   log      -> write the code to the app log (dev/test; NO real email)
+    #   smtp     -> SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM
+    #   sendgrid -> SENDGRID_KEY / SENDGRID_FROM
+    mail_backend: str = "log"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
+    sendgrid_key: str = ""
+    sendgrid_from: str = ""
+    # Public base URL (used in the email, e.g. where to enter the code).
+    app_public_url: str = "https://course-converter-dev.azurewebsites.net"
 
     # Usage/course tracking (JSONL; app disk — export via /api/v1/audit/export)
     audit_path: str = "audit/usage.jsonl"
