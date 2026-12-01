@@ -28,7 +28,7 @@ Return **strict JSON only** — no markdown, no commentary — matching exactly 
           "slug": "string — lowercase letters, digits, hyphens",
           "type": "OVERVIEW | MODULE | LAB | LAB_SETUP | QUIZ | ASSIGNMENT",
           "order": "integer — 1-based within the file, sequential",
-          "points": "integer or null — quiz pages only, = number of questions",
+          "points": "integer or null — quiz pages only, = the EXACT number of questions in the assigned source (count them, never estimate)",
           "required_percent": "integer or null — quiz pages only, 0-100",
           "source_refs": ["string — IDs of source sections this page draws from"],
           "notes": "string — anything the page converter must know (gaps, warnings, skipped exercises)"
@@ -44,7 +44,7 @@ Return **strict JSON only** — no markdown, no commentary — matching exactly 
 1. **One file per session.** Each session file is one Canvas module. Page types and their order follow the house pattern: OVERVIEW, then MODULE pages, then LAB_SETUP (if labs exist), then LAB, then QUIZ, then ASSIGNMENT (if the session carries an assessed task).
 2. **Page types are exact vocabulary.** Only OVERVIEW, MODULE, LAB, LAB_SETUP, QUIZ, ASSIGNMENT. Do not invent new types.
 3. **Every page needs source_refs** (except a deliberately empty placeholder page, marked in notes). A page with no source material is a conversion failure — better to mark the gap in `notes` than to assign phantom content.
-4. **QUIZ pages:** estimate the question count from the assessable content in the source and set `points` accordingly (1 point per question); `required_percent` is 100 for competency quizzes. If the source has no assessable content, do NOT create a quiz page — say so in the session notes and let the user add it.
+4. **QUIZ pages:** if the source lists explicit questions, count them exactly and set `points` to that count (1 point per question); `required_percent` is 100 for competency quizzes. Assign the quiz page BOTH the section that contains the questions AND the section(s) whose facts those questions test, so the page converter can author options and the correct answer from the assigned source. If the source has assessable content but no explicit questions, set `points` to the number of distinct assessable facts you intend the converter to turn into questions, and say so in `notes`. If the source has no assessable content, do NOT create a quiz page — say so in the session notes and let the user add it.
 5. **Slug rules:** lowercase, hyphen-separated, unique across the whole course, no spaces or punctuation.
 6. **Positions:** `start_position` is 2 when the course has (or will have) a Welcome block occupying position 1; otherwise 1. Session positions continue from there, +1 each.
 7. **Prerequisite chain:** each session's `prerequisite` is the *exact* `title` of the previous session (string equality is checked downstream). First session: empty string.

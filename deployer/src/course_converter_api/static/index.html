@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course Converter — TAFE</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">CC</span>
+    <div>
+      <h1>Course Converter</h1>
+      <p class="sub">TAFE course material → Canvas-ready Markdown</p>
+    </div>
+  </div>
+  <div class="userbox" id="userbox">
+    <span class="user-chip" id="user-chip" title="">checking…</span>
+    <a class="signout" id="signout-link" href="/signout" hidden>Sign out</a>
+  </div>
+</header>
+
+<main>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-panel="new" role="tab" aria-selected="true">New course</button>
+    <button class="tab" data-panel="adjust" role="tab" aria-selected="false">Adjust existing</button>
+    <button class="tab" data-panel="usage" role="tab" aria-selected="false">Usage &amp; courses</button>
+  </nav>
+
+  <!-- ══════════════ NEW COURSE ══════════════ -->
+  <section class="panel active" id="panel-new">
+    <div class="grid2">
+      <div class="card">
+        <h2>1 · Upload source documents</h2>
+        <p class="hint">PDF, Word or PowerPoint — one file or many, in any order.
+        No zip needed; the service packages them for the planner.</p>
+        <div class="dropzone" id="nz-dropzone" tabindex="0" role="button"
+             aria-label="Upload files">
+          <div class="dz-icon">⬆</div>
+          <div class="dz-text"><strong>Drop files here</strong> or click to browse</div>
+          <div class="dz-sub">pdf · docx · pptx · zip</div>
+        </div>
+        <input type="file" id="nz-input" multiple hidden
+               accept=".pdf,.docx,.pptx,.zip,application/pdf">
+        <ul class="filelist" id="nz-files"></ul>
+        <label class="field">
+          <span>Course hint <em>(optional)</em></span>
+          <textarea id="nz-hint" rows="2"
+            placeholder="e.g. PPT Perform Physical and Mechanical Tests, 20 x 5h"></textarea>
+        </label>
+        <div class="row">
+          <button class="btn primary" id="nz-go">Process course</button>
+          <span class="status" id="nz-status"></span>
+        </div>
+        <div class="error" id="nz-error" hidden></div>
+      </div>
+
+      <div class="card" id="nz-result" hidden>
+        <h2>2 · Result</h2>
+        <div id="nz-jobbox">
+          <div class="jobpill" id="nz-jobpill">queued</div>
+          <div class="jobmeta" id="nz-jobmeta"></div>
+          <pre class="logbox" id="nz-logbox" hidden></pre>
+        </div>
+        <div id="nz-success" hidden>
+          <h3 class="mini">Package files</h3>
+          <ul class="filelist" id="nz-pkgfiles"></ul>
+          <div class="row">
+            <a class="btn primary" id="nz-download" href="#">Download ZIP</a>
+            <a class="btn" id="nz-preview-link" href="#" hidden>Preview first page ↓</a>
+          </div>
+          <h3 class="mini">Markdown preview</h3>
+          <div class="md" id="nz-preview"></div>
+        </div>
+
+        <div id="nz-deploy" hidden>
+          <h3 class="mini">3 · Send to Canvas <em class="hint">(optional)</em></h3>
+          <div class="row wrap">
+            <input class="input" id="dz-courseid" placeholder="Canvas course ID" inputmode="numeric">
+            <input class="input grow" id="dz-url" value="https://learn.tafe.wa.edu.au" placeholder="Canvas URL">
+          </div>
+          <div class="row wrap">
+            <input class="input grow" id="dz-token" type="password" placeholder="Canvas API token (sent once, never stored)">
+            <input class="input" id="dz-folder" placeholder="Media folder (default: Course Images)">
+          </div>
+          <div class="row">
+            <button class="btn" id="dz-go">Import to Canvas</button>
+            <span class="status" id="dz-status"></span>
+          </div>
+          <pre class="logbox" id="dz-logbox" hidden></pre>
+          <div class="error" id="dz-error" hidden></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ ADJUST EXISTING ══════════════ -->
+  <section class="panel" id="panel-adjust">
+    <div class="grid2">
+      <div class="card">
+        <h2>1 · Choose the generated file &amp; page</h2>
+        <p class="hint">Upload a <code>.md</code> file from a previous run (or load
+        one from the last package on the right), pick the page, and describe the
+        adjustment. Only that page is regenerated; everything else is preserved.</p>
+        <div class="dropzone small" id="aj-dropzone" tabindex="0" role="button">
+          <div class="dz-icon">📄</div>
+          <div class="dz-text"><strong>Drop a .md file</strong> or click to browse</div>
+        </div>
+        <input type="file" id="aj-input" hidden accept=".md,text/markdown">
+        <div class="row" id="aj-frompkg-row" hidden>
+          <select class="input grow" id="aj-frompkg"></select>
+          <button class="btn" id="aj-frompkg-go">Load</button>
+        </div>
+        <div class="fileinfo" id="aj-fileinfo" hidden></div>
+
+        <label class="field" id="aj-page-field" hidden>
+          <span>Page to adjust</span>
+          <select class="input" id="aj-page"></select>
+        </label>
+        <label class="field">
+          <span>Adjustment instruction</span>
+          <textarea id="aj-instruction" rows="3"
+            placeholder="e.g. Change Question 2 to ask about alkalinity instead of hardness, and keep 3 options."></textarea>
+        </label>
+        <label class="field">
+          <span>Source documents for the revision <em>(optional — pdf/docx/pptx)</em></span>
+          <div class="dropzone small" id="aj-src-dropzone" tabindex="0" role="button">
+            <div class="dz-text">Drop source files or click to browse</div>
+          </div>
+          <input type="file" id="aj-src-input" multiple hidden accept=".pdf,.docx,.pptx">
+          <ul class="filelist" id="aj-src-files"></ul>
+        </label>
+        <div class="row">
+          <button class="btn primary" id="aj-go">Refine page</button>
+          <span class="status" id="aj-status"></span>
+        </div>
+        <div class="error" id="aj-error" hidden></div>
+      </div>
+
+      <div class="card" id="aj-result" hidden>
+        <h2>2 · Refined page</h2>
+        <div id="aj-jobbox">
+          <div class="jobpill" id="aj-jobpill">queued</div>
+          <pre class="logbox" id="aj-logbox" hidden></pre>
+        </div>
+        <div id="aj-success" hidden>
+          <h3 class="mini">Revised</h3>
+          <div class="md" id="aj-preview"></div>
+          <div class="row">
+            <a class="btn primary" id="aj-download" href="#">Download refined .md</a>
+          </div>
+          <div class="error" id="aj-issues" hidden></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ USAGE & COURSES ══════════════ -->
+  <section class="panel" id="panel-usage">
+    <div class="grid2">
+      <div class="card">
+        <h2>Recent runs</h2>
+        <div class="row wrap">
+          <select class="input" id="u-action">
+            <option value="">all actions</option>
+            <option value="process">process</option>
+            <option value="refine">refine</option>
+            <option value="deploy">deploy</option>
+          </select>
+          <button class="btn" id="u-refresh">Refresh</button>
+          <a class="btn" id="u-export" href="/api/v1/audit/export">Export JSONL</a>
+        </div>
+        <div class="tablewrap">
+          <table class="table" id="u-table">
+            <thead><tr>
+              <th>When</th><th>User</th><th>Action</th><th>Course / file</th><th>Status</th><th>Duration</th>
+            </tr></thead>
+            <tbody id="u-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Courses</h2>
+        <p class="hint">Distinct courses processed, with run counts.</p>
+        <div class="tablewrap">
+          <table class="table" id="u-courses">
+            <thead><tr><th>Course</th><th>Runs</th><th>OK</th><th>Failed</th><th>Last used</th></tr></thead>
+            <tbody id="u-cbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>course-converter · <a href="/healthz" target="_blank" rel="noopener">health</a> ·
+  <a href="/docs" target="_blank" rel="noopener">API</a></span>
+  <span id="foot-user"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+"""Identity layer — who is calling this app.
+
+Model: Azure App Service Authentication (Entra ID) is the enforcement
+boundary. The platform redirects unauthenticated browsers to
+login.microsoftonline.com and, for every authenticated request, injects
+the user's claims into the ``X-MS-CLIENT-PRINCIPAL`` header
+(base64url-encoded JSON).
+
+This module is the in-app layer:
+- parse that header into an :class:`AuthContext` (identity for audit trails),
+- enforce the pinned tenant (``AUTH_TENANT_ID``) as defense in depth, so a
+  token from another tenant can never pass even if platform config drifts,
+- expose a FastAPI dependency ``require_auth`` that gates all /api/* routes.
+
+When ``AUTH_REQUIRED=*** (local dev) the dependency is a pass-through and
+``settings.dev_user`` is used as the identity for audit trails.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from dataclasses import dataclass
+
+from fastapi import HTTPException, Request
+
+from .config import settings
+
+CLIENT_PRINCIPAL_HEADER = "X-MS-CLIENT-PRINCIPAL"
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    """A signed-in user, as attested by the platform."""
+
+    upn: str                 # e.g. Mark.Buttsworth@nmtafe.wa.edu.au
+    name: str = ""
+    tenant_id: str = ""      # tid
+    object_id: str = ""      # oid
+
+    @property
+    def display(self) -> str:
+        return self.name or self.upn
+
+
+def _b64url_decode(value: str) -> bytes:
+    pad = "=" * (-len(value) % 4)
+    return base64.urlsafe_b64decode(value + pad)
+
+
+def parse_client_principal(header_value: str | None) -> AuthContext | None:
+    """Parse the X-MS-CLIENT-PRINCIPAL header. Returns None if absent/invalid.
+
+    Tolerates both the classic layout
+    ({"id_claims": {"tid": ..., "upn": ...}, ...}) and a flat claims dict.
+    """
+    if not header_value:
+        return None
+    try:
+        raw = _b64url_decode(header_value.strip())
+        data = json.loads(raw.decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+
+    claims = data.get("id_claims") if isinstance(data.get("id_claims"), dict) else {}
+    if not claims:
+        claims = data  # flat layout
+
+    upn = str(claims.get("upn") or claims.get("preferred_username") or "").strip()
+    if not upn:
+        return None
+    return AuthContext(
+        upn=upn,
+        name=str(claims.get("name") or data.get("name") or "").strip(),
+        tenant_id=str(claims.get("tid") or data.get("tid") or "").strip(),
+        object_id=str(claims.get("oid") or data.get("oid") or "").strip(),
+    )
+
+
+async def require_auth(request: Request) -> AuthContext:
+    """FastAPI dependency: resolve the caller's identity or reject.
+
+    - AUTH_REQUIRED=*** -> dev identity, no header needed.
+    - AUTH_REQUIRED=*** -> X-MS-CLIENT-PRINCIPAL must be present and
+      (if AUTH_TENANT_ID is set) must belong to that tenant.
+    """
+    if not settings.auth_required:
+        return AuthContext(upn=settings.dev_user, name="Local dev")
+
+    ctx = parse_client_principal(request.headers.get(CLIENT_PRINCIPAL_HEADER))
+    if ctx is None:
+        raise HTTPException(
+            401,
+            "not signed in — sign in with your TAFE account (platform authentication)",
+        )
+    if settings.auth_tenant_id and ctx.tenant_id and ctx.tenant_id != settings.auth_tenant_id:
+        raise HTTPException(403, f"tenant not permitted (expected {settings.auth_tenant_id})")
+    return ctx
+
+
+def current_identity(request: Request) -> AuthContext:
+    """Same as require_auth but never raises (for read-only /me in dev)."""
+    if not settings.auth_required:
+        return AuthContext(upn=settings.dev_user, name="Local dev")
+    ctx = parse_client_principal(request.headers.get(CLIENT_PRINCIPAL_HEADER))
+    return ctx or AuthContext(upn="(not signed in)")

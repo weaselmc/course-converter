@@ -39,13 +39,13 @@ def _extract_inputs(path: str | Path) -> list[SourceDoc]:
         with zipfile.ZipFile(p) as z:
             names = [n for n in z.namelist() if n.lower().endswith((".pdf", ".docx", ".pptx"))]
             if not names:
-                raise SystemExit("no pdf/docx/pptx files inside the ZIP")
+                raise ValueError("no pdf/docx/pptx files inside the ZIP")
             z.extractall(tmp)
             files = sorted(tmp.glob("**/*.[pP][dD][fF]") + tmp.glob("**/*.docx") + tmp.glob("**/*.pptx"))
     else:
         files = [p]
     if not files:
-        raise SystemExit("no input documents found (pdf/docx/pptx)")
+        raise ValueError("no input documents found (pdf/docx/pptx)")
     return ingest([str(f) for f in files])
 
 
@@ -125,7 +125,7 @@ def run_pipeline(
     for i in issues:
         print(f"      [{i.severity}] {i.file}/{i.page} {i.rule}: {i.message}", file=sys.stderr)
     if errors:
-        raise SystemExit(f"validation failed with {len(errors)} error(s) — see above; no package emitted")
+        raise ValueError(f"validation failed with {len(errors)} error(s) — see above; no package emitted")
 
     import shutil
 
@@ -155,7 +155,11 @@ def main() -> None:
     ap.add_argument("--dry-plan", action="store_true", help="stop after the course plan (no page conversion)")
     args = ap.parse_args()
 
-    report = run_pipeline(args.input, args.output, args.course_hint, args.dry_plan)
+    try:
+        report = run_pipeline(args.input, args.output, args.course_hint, args.dry_plan)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1)
     print(json.dumps(report.to_dict(), indent=2))
 
 

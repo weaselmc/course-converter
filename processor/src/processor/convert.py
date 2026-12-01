@@ -201,7 +201,7 @@ def convert_page(
     attempts = settings.max_conversion_retries
     md = ""
     for attempt in range(1, attempts + 1):
-        md = _chat(system + last_issues, user, settings.max_tokens_page)
+        md = _chat(system, user + last_issues, settings.max_tokens_page)
         md = _fence_strip(md)
         issues = _page_issues(session, page, md)
         if not issues:

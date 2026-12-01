@@ -1,0 +1,522 @@
+/* course-converter UI — vanilla JS, no dependencies.
+   All calls are same-origin; auth is enforced by the platform (AAD) and
+   the API returns 401/403 when not signed in. */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  user: null,
+  files: [],      // new-course uploads: {name, file}
+  srcFiles: [],   // refine source docs
+  lastPkg: null,  // {jobId, course, files: [names]}
+  pkgBytes: null,
+  md: null,       // {name, text}
+};
+
+/* ────────────────────────── helpers ────────────────────────── */
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function fmtBytes(n) {
+  if (n == null) return "—";
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+
+function fmtMs(ms) {
+  if (ms == null) return "—";
+  if (ms < 1000) return ms + " ms";
+  return (ms / 1000).toFixed(1) + " s";
+}
+
+function fmtTs(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleString("en-AU", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (res.status === 401 || res.status === 403) {
+    const err = new Error("Not signed in (401/403). Sign in with your TAFE account and try again.");
+    err.status = res.status;
+    throw err;
+  }
+  let body = null;
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("json")) body = await res.json();
+  else if (res.ok) body = await res.text();
+  if (!res.ok) {
+    const msg = body && body.detail ? (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)) : res.statusText;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+function pollJob(url, { onTick, onDone, onFail, interval = 2500 } = {}) {
+  let stopped = false;
+  const timer = setInterval(async () => {
+    if (stopped) return;
+    let d;
+    try { d = await api(url); }
+    catch (e) { if (e.status === 404) { stopped = true; clearInterval(timer); onFail && onFail("job disappeared (expired)"); return; } return; }
+    const s = d.status;
+    onTick && onTick(d);
+    if (s === "succeeded" || s === "failed" || s === "cancelled") {
+      stopped = true;
+      clearInterval(timer);
+      (s === "succeeded" ? onDone : onFail) && (s === "succeeded" ? onDone : onFail)(d);
+    }
+  }, interval);
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+/* ─────────────────── tiny markdown renderer ─────────────────── */
+
+function mdInline(s) {
+  s = esc(s);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<span class="imgph" title="$2">🖼 $1</span>');
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+
+function md2html(md) {
+  const out = [];
+  const lines = String(md).replace(/\r\n/g, "\n").split("\n");
+  let i = 0, inCode = false, code = [];
+  let list = null; // {type:'ul'|'ol', items:[]}
+  let table = null; // {head:bool, rows:[]}
+  const closeList = () => { if (list) { out.push(list.items.map((x) => `<li>${x}</li>`).join("") + (list.type === "ol" ? "</ol>" : "</ul>")); list = null; } };
+  const closeTable = () => {
+    if (!table) return;
+    const rows = table.rows;
+    let h = "<table><tbody>";
+    rows.forEach((r, idx) => {
+      const tag = idx === 0 ? "th" : "td";
+      h += "<tr>" + r.map((c) => `<${tag}>${mdInline(c)}</${tag}>`).join("") + "</tr>";
+    });
+    h += "</tbody></table>";
+    out.push(h);
+    table = null;
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      if (inCode) { out.push(`<pre class="code"><code>${esc(code.join("\n"))}</code></pre>`); code = []; inCode = false; }
+      else { closeList(); closeTable(); inCode = true; }
+      i++; continue;
+    }
+    if (inCode) { code.push(line); i++; continue; }
+    if (/^&lt;!--|^\s*<!--/.test(line) || /^\s*--&gt;/.test(line)) { i++; continue; } // marker comments
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { closeList(); closeTable(); const lvl = Math.min(h[1].length + 1, 6); out.push(`<h${lvl}>${mdInline(h[2])}</h${lvl}>`); i++; continue; }
+    if (/^\s*([-*])\s+\1\s+\1\s*$/.test(line) || /^\s*---+\s*$/.test(line)) { closeList(); closeTable(); out.push("<hr>"); i++; continue; }
+    const li = line.match(/^\s*[-*]\s+(.*)$/);
+    const oli = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (li || oli) {
+      closeTable();
+      const type = li ? "ul" : "ol";
+      if (!list || list.type !== type) { closeList(); list = { type, items: [] }; out.push(type === "ol" ? "<ol>" : "<ul>"); }
+      list.items.push(mdInline((li || oli)[1]));
+      i++; continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      closeList();
+      const cells = line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      if (!table) table = { rows: [] };
+      table.rows.push(cells);
+      i++; continue;
+    }
+    closeList(); closeTable();
+    const t = line.trim();
+    if (!t) { i++; continue; }
+    if (/^\*{3}.*\*{3}$/.test(t) && /instruction/i.test(t)) { out.push(`<div class="instruct">${mdInline(t.replace(/^\*{3}|\*{3}$/g, ""))}</div>`); i++; continue; }
+    if (/^\*{2}Answer:/.test(t)) { out.push(`<div class="answer">${mdInline(t.replace(/^\*{2}|\*{2}$/g, ""))}</div>`); i++; continue; }
+    if (t.startsWith("[Placeholder:") || t.startsWith("[placeholder:")) { out.push(`<div class="placeholder">${mdInline(t)}</div>`); i++; continue; }
+    if (/^&gt;|^\s*>/.test(line)) { out.push(`<blockquote>${mdInline(t.replace(/^>\s?/, ""))}</blockquote>`); i++; continue; }
+    out.push(`<p>${mdInline(t)}</p>`);
+    i++;
+  }
+  closeList(); closeTable();
+  if (inCode) out.push(`<pre class="code"><code>${esc(code.join("\n"))}</code></pre>`);
+  return out.join("\n");
+}
+
+/* ────────────────────────── auth ────────────────────────── */
+
+async function loadUser() {
+  try {
+    const me = await api("/api/v1/me");
+    state.user = me;
+    const chip = $("user-chip");
+    chip.textContent = me.name || me.upn || "—";
+    chip.title = me.upn || "";
+    chip.classList.toggle("anon", !me.signed_in);
+    $("foot-user").textContent = me.upn || "";
+    if (me.signed_in) $("signout-link").hidden = false;
+  } catch {
+    $("user-chip").textContent = "not signed in";
+    $("user-chip").classList.add("anon");
+  }
+}
+
+/* ────────────────────────── tabs ────────────────────────── */
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
+    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    btn.setAttribute("aria-selected", "true");
+    $("panel-" + btn.dataset.panel).classList.add("active");
+    if (btn.dataset.panel === "usage") loadUsage();
+    if (btn.dataset.panel === "adjust") updateAjFromPkg();
+  });
+});
+
+/* ───────────────────── dropzones & file lists ───────────────────── */
+
+function wireDropzone(dzId, inputId, onFiles) {
+  const dz = $(dzId), input = $(inputId);
+  dz.addEventListener("click", () => input.click());
+  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+  ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", (e) => onFiles([...(e.dataTransfer?.files || [])]));
+  input.addEventListener("change", () => { onFiles([...input.files]); input.value = ""; });
+}
+
+function renderFiles(el, files, onRemove) {
+  el.innerHTML = "";
+  files.forEach((f, idx) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="fname">${esc(f.name)}</span><span class="fsize">${fmtBytes(f.file.size)}</span>`;
+    if (onRemove) {
+      const b = document.createElement("button");
+      b.className = "x"; b.textContent = "✕"; b.setAttribute("aria-label", "remove");
+      b.addEventListener("click", () => { files.splice(idx, 1); renderFiles(el, files, onRemove); });
+      li.appendChild(b);
+    }
+    el.appendChild(li);
+  });
+}
+
+wireDropzone("nz-dropzone", "nz-input", (files) => {
+  for (const f of files) state.files.push({ name: f.name, file: f });
+  renderFiles($("nz-files"), state.files, (i) => { state.files.splice(i, 1); renderFiles($("nz-files"), state.files); });
+});
+
+wireDropzone("aj-dropzone", "aj-input", (files) => {
+  const f = files.find((x) => x.name.toLowerCase().endsWith(".md")) || files[0];
+  if (!f) return;
+  if (!f.name.toLowerCase().endsWith(".md")) { showErr("aj-error", "Please choose a .md file (previously generated output)."); return; }
+  f.text().then((text) => {
+    state.md = { name: f.name, text };
+    $("aj-error").hidden = true;
+    updateAjFileinfo();
+    loadAjPages();
+  });
+});
+
+wireDropzone("aj-src-dropzone", "aj-src-input", (files) => {
+  for (const f of files) state.srcFiles.push({ name: f.name, file: f });
+  renderFiles($("aj-src-files"), state.srcFiles, (i) => { state.srcFiles.splice(i, 1); renderFiles($("aj-src-files"), state.srcFiles); });
+});
+
+function showErr(id, msg) { const el = $(id); el.textContent = msg; el.hidden = false; }
+function hideErr(id) { $(id).hidden = true; }
+function setStatus(id, msg) { $(id).textContent = msg || ""; }
+
+/* ────────────────────────── NEW COURSE ────────────────────────── */
+
+$("nz-go").addEventListener("click", async () => {
+  hideErr("nz-error");
+  if (!state.files.length) { showErr("nz-error", "Add at least one source document (pdf/docx/pptx)."); return; }
+  const fd = new FormData();
+  for (const f of state.files) fd.append("materials", f.file, f.name);
+  const hint = $("nz-hint").value.trim();
+  if (hint) fd.append("course_hint", hint);
+
+  setStatus("nz-status", "starting…");
+  $("nz-go").disabled = true;
+  let job;
+  try {
+    job = await api("/api/v1/process", { method: "POST", body: fd });
+  } catch (e) {
+    $("nz-go").disabled = false;
+    setStatus("nz-status", "");
+    showErr("nz-error", e.message);
+    return;
+  }
+  $("nz-result").hidden = false;
+  $("nz-success").hidden = true;
+  $("nz-deploy").hidden = true;
+  $("nz-jobbox").hidden = false;
+  setPill("nz-jobpill", "running");
+  $("nz-jobmeta").textContent = `job ${job.job_id} · ${state.files.length} file(s) · ${fmtBytes(state.files.reduce((a, f) => a + f.file.size, 0))}`;
+  pollJob(`/api/v1/process/${job.job_id}`, {
+    onTick: (d) => {
+      setPill("nz-jobpill", d.status);
+      if (d.logs && d.logs.length) { const lb = $("nz-logbox"); lb.hidden = false; lb.textContent = d.logs.join("\n"); }
+    },
+    onDone: async (d) => {
+      $("nz-go").disabled = false;
+      setStatus("nz-status", "done");
+      await finishNewJob(job.job_id, d);
+    },
+    onFail: (d) => {
+      $("nz-go").disabled = false;
+      setStatus("nz-status", "failed");
+      showErr("nz-error", (d && d.logs && d.logs.slice(-3).join(" ")) || "processing failed — see logs.");
+    },
+  });
+});
+
+function setPill(id, status) {
+  const el = $(id);
+  el.textContent = status;
+  el.className = "jobpill " + (status === "succeeded" ? "ok" : status === "failed" ? "bad" : "");
+}
+
+async function finishNewJob(jobId, d) {
+  $("nz-jobbox").hidden = true;
+  $("nz-success").hidden = false;
+  const files = d.detail?.files || [];
+  state.lastPkg = { jobId, course: d.detail?.course || "", files };
+  $("nz-jobmeta").textContent = `course: ${d.detail?.course || "—"} · ${files.length} file(s)`;
+  const ul = $("nz-pkgfiles");
+  ul.innerHTML = "";
+  files.forEach((name) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="fname">${esc(name)}</span><a class="btn tiny" href="/api/v1/process/${jobId}/files/${encodeURIComponent(name)}" target="_blank" rel="noopener">open</a>`;
+    ul.appendChild(li);
+  });
+  $("nz-download").href = `/api/v1/process/${jobId}/package`;
+  // grab the package bytes once (for deploy + file loading)
+  try {
+    const res = await fetch(`/api/v1/process/${jobId}/package`);
+    state.pkgBytes = await res.arrayBuffer();
+  } catch { state.pkgBytes = null; }
+  // preview the first md
+  const mdName = files.find((f) => f.endsWith(".md"));
+  if (mdName) {
+    try {
+      const text = await api(`/api/v1/process/${jobId}/files/${encodeURIComponent(mdName)}`);
+      $("nz-preview").innerHTML = md2html(stripModule(text));
+      $("nz-preview-link").hidden = false;
+      $("nz-preview-link").onclick = (e) => { e.preventDefault(); $("nz-preview").scrollIntoView({ behavior: "smooth", block: "center" }); };
+    } catch { /* preview is best-effort */ }
+  }
+  $("nz-deploy").hidden = false;
+  updateAjFromPkg();
+}
+
+function stripModule(text) {
+  // show the first page body for the preview (drop module header)
+  return text.replace(/<!-- CANVAS_MODULE_START -->[\s\S]*?<!-- CANVAS_MODULE_END -->\s*/, "");
+}
+
+/* ── deploy to canvas ── */
+
+$("dz-go").addEventListener("click", async () => {
+  hideErr("dz-error");
+  const courseId = $("dz-courseid").value.trim();
+  const token = $("dz-token").value.trim();
+  if (!courseId) { showErr("dz-error", "Canvas course ID is required."); return; }
+  if (!token) { showErr("dz-error", "A Canvas API token is required."); return; }
+  if (!state.lastPkg) { showErr("dz-error", "No package to send — process a course first."); return; }
+  const blob = state.pkgBytes ? new Blob([state.pkgBytes]) : await (await fetch(`/api/v1/process/${state.lastPkg.jobId}/package`)).blob();
+  const fd = new FormData();
+  fd.append("package", blob, "course-package.zip");
+  fd.append("course_id", courseId);
+  if ($("dz-url").value.trim()) fd.append("canvas_url", $("dz-url").value.trim());
+  if ($("dz-folder").value.trim()) fd.append("media_folder", $("dz-folder").value.trim());
+
+  $("dz-go").disabled = true;
+  setStatus("dz-status", "starting…");
+  let job;
+  try {
+    job = await api("/api/v1/deploy", { method: "POST", body: fd, headers: { "X-Canvas-Token": token } });
+  } catch (e) {
+    $("dz-go").disabled = false; setStatus("dz-status", "");
+    showErr("dz-error", e.message);
+    return;
+  }
+  $("dz-token").value = ""; // never hold the token longer than the call
+  pollJob(`/api/v1/deploy/${job.jobId || job.job_id}`, {
+    onTick: (d) => {
+      setStatus("dz-status", d.status);
+      if (d.logs && d.logs.length) { const lb = $("dz-logbox"); lb.hidden = false; lb.textContent = d.logs.slice(-40).join("\n"); }
+    },
+    onDone: () => { $("dz-go").disabled = false; setStatus("dz-status", "imported ✓ (check your LMS for final state)"); },
+    onFail: (d) => { $("dz-go").disabled = false; setStatus("dz-status", "import failed"); showErr("dz-error", (d?.logs || []).slice(-5).join(" ") || "see logs"); },
+  });
+});
+
+/* ────────────────────────── ADJUST ────────────────────────── */
+
+function updateAjFileinfo() {
+  if (!state.md) return;
+  const el = $("aj-fileinfo");
+  el.hidden = false;
+  el.textContent = `file: ${state.md.name} · ${(state.md.text.length / 1024).toFixed(1)} KB`;
+}
+
+async function loadAjPages() {
+  if (!state.md) return;
+  try {
+    const fd = new FormData();
+    fd.append("markdown", new File([state.md.text], state.md.name, { type: "text/markdown" }));
+    const info = await api("/api/v1/refine/preview", { method: "POST", body: fd });
+    $("aj-page-field").hidden = false;
+    const sel = $("aj-page");
+    sel.innerHTML = "";
+    info.pages.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.title;
+      opt.textContent = `#${p.order}  ${p.title}  [${p.type}]`;
+      sel.appendChild(opt);
+    });
+    $("aj-fileinfo").hidden = false;
+    $("aj-fileinfo").textContent = `module: ${info.module?.title || "—"} (${info.pages.length} pages)`;
+    hideErr("aj-error");
+  } catch (e) { showErr("aj-error", e.message); }
+}
+
+function updateAjFromPkg() {
+  const row = $("aj-frompkg-row");
+  if (!state.lastPkg) { row.hidden = true; return; }
+  row.hidden = false;
+  const sel = $("aj-frompkg");
+  sel.innerHTML = "";
+  state.lastPkg.files.filter((f) => f.endsWith(".md")).forEach((f) => {
+    const opt = document.createElement("option");
+    opt.value = f; opt.textContent = f;
+    sel.appendChild(opt);
+  });
+}
+
+$("aj-frompkg-go").addEventListener("click", async () => {
+  const name = $("aj-frompkg").value;
+  if (!name || !state.lastPkg) return;
+  try {
+    const text = await api(`/api/v1/process/${state.lastPkg.jobId}/files/${encodeURIComponent(name)}`);
+    state.md = { name, text };
+    $("aj-error").hidden = true;
+    updateAjFileinfo();
+    loadAjPages();
+  } catch (e) { showErr("aj-error", e.message); }
+});
+
+$("aj-go").addEventListener("click", async () => {
+  hideErr("aj-error");
+  if (!state.md) { showErr("aj-error", "Load a generated .md file first."); return; }
+  const page = $("aj-page").value;
+  const instruction = $("aj-instruction").value.trim();
+  if (!page) { showErr("aj-error", "Choose the page to adjust."); return; }
+  if (!instruction) { showErr("aj-error", "Describe the adjustment."); return; }
+
+  const fd = new FormData();
+  fd.append("markdown", new File([state.md.text], state.md.name, { type: "text/markdown" }));
+  fd.append("page", page);
+  fd.append("instruction", instruction);
+  for (const f of state.srcFiles) fd.append("source_docs", f.file, f.name);
+
+  $("aj-go").disabled = true;
+  setStatus("aj-status", "starting…");
+  $("aj-result").hidden = false;
+  $("aj-jobbox").hidden = false;
+  $("aj-success").hidden = true;
+  setPill("aj-jobpill", "running");
+  let job;
+  try {
+    job = await api("/api/v1/refine", { method: "POST", body: fd });
+  } catch (e) {
+    $("aj-go").disabled = false; setStatus("aj-status", "");
+    showErr("aj-error", e.message);
+    return;
+  }
+  const jobId = job.job_id;
+  pollJob(`/api/v1/refine/${jobId}`, {
+    onTick: (d) => {
+      setPill("aj-jobpill", d.status);
+      if (d.logs && d.logs.length) { const lb = $("aj-logbox"); lb.hidden = false; lb.textContent = d.logs.join("\n"); }
+    },
+    onDone: async () => {
+      $("aj-go").disabled = false;
+      setStatus("aj-status", "done");
+      $("aj-jobbox").hidden = true;
+      $("aj-success").hidden = false;
+      const text = await api(`/api/v1/refine/${jobId}/result`);
+      const bodyEl = $("aj-preview");
+      bodyEl.innerHTML = md2html(stripModule(text));
+      const a = $("aj-download");
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+      a.download = "refined-" + state.md.name;
+      const issues = [];
+      try {
+        const d = await api(`/api/v1/refine/${jobId}`);
+        const rep = d.detail?.refine_report;
+        if (rep) {
+          if (rep.file_errors && rep.file_errors.length) rep.file_errors.forEach((i) => issues.push(`[${i.rule}] ${i.message}`));
+          if (rep.retries > 0) issues.push(`${rep.retries} validation retry(ies) were needed`);
+        }
+      } catch { /* best effort */ }
+      const isEl = $("aj-issues");
+      if (issues.length) { isEl.innerHTML = issues.map(esc).join("<br>"); isEl.hidden = false; }
+      else isEl.hidden = true;
+    },
+    onFail: (d) => {
+      $("aj-go").disabled = false;
+      setStatus("aj-status", "failed");
+      showErr("aj-error", (d?.logs || []).slice(-3).join(" ") || "refinement failed — see logs.");
+    },
+  });
+});
+
+/* ────────────────────────── USAGE ────────────────────────── */
+
+async function loadUsage() {
+  const action = $("u-action").value;
+  try {
+    const q = new URLSearchParams({ limit: "200" });
+    if (action) q.set("action", action);
+    const d = await api(`/api/v1/audit?${q}`);
+    const tb = $("u-body");
+    tb.innerHTML = "";
+    d.runs.forEach((r) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${fmtTs(r.ts)}</td><td>${esc(r.user)}</td><td>${esc(r.action)}</td><td>${esc(r.course || (r.files || []).join(", "))}</td><td>${esc(r.status)}</td><td>${fmtMs(r.duration_ms)}</td>`;
+      tb.appendChild(tr);
+    });
+    if (!d.runs.length) tb.innerHTML = `<tr><td colspan="6" class="muted">no runs recorded yet</td></tr>`;
+    const c = await api("/api/v1/audit/courses");
+    const cb = $("u-cbody");
+    cb.innerHTML = "";
+    c.courses.forEach((row) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${esc(row.course)}</td><td>${row.runs}</td><td>${row.succeeded}</td><td>${row.failed}</td><td>${fmtTs(row.last_used)}</td>`;
+      cb.appendChild(tr);
+    });
+    if (!c.courses.length) cb.innerHTML = `<tr><td colspan="5" class="muted">no courses yet</td></tr>`;
+  } catch (e) {
+    $("u-body").innerHTML = `<tr><td colspan="6" class="muted">${esc(e.message)}</td></tr>`;
+  }
+}
+
+$("u-refresh").addEventListener("click", loadUsage);
+$("u-action").addEventListener("change", loadUsage);
+
+/* ────────────────────────── boot ────────────────────────── */
+
+loadUser();

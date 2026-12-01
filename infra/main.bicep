@@ -1,13 +1,15 @@
 // course-converter — Azure deployment
 //
 //   az deployment sub create \
-//     --location eastus2 \
+//     --location australiaeast \
 //     --template-file infra/main.bicep \
-//     --parameters environment=prod \
+//     --parameters environment=dev \
 //                   openaiResourceGroup=<RG of your AOAI> \
 //                   openaiResourceName=<your-AOAI> \
-                   diResourceGroup=<RG of your DI> \
-                   diResourceName=<your-DI>
+//                   openaiEndpoint=<from: az cognitiveservices account show --query properties.endpoint> \
+//                   diResourceGroup=<RG of your DI> \
+//                   diResourceName=<your-DI> \
+//                   diEndpoint=<from: az cognitiveservices account show --query properties.endpoint>
 //
 // Design:
 // - Zero static secrets by default: the App Service uses its system-assigned
@@ -21,20 +23,10 @@
 param environment string
 
 @description('Azure location')
-@allowed([
-  'eastus2'
-  'australiase'
-  'australiaeast'
-])
 param location string = resourceGroup().location
 
 @description('App Service plan SKU')
-@allowed([
-  'B1'
-  'B2'
-  'EP1'
-  'EP2'
-])
+@allowed(['B1', 'B2', 'EP1', 'EP2'])
 param planSku string = 'EP1'
 
 @description('Existing Azure OpenAI resource (Cognitive Services + OpenAI)')
@@ -52,12 +44,18 @@ param diResourceName string
 @description('OpenAI deployment name on the AOAI resource')
 param openaiDeployment string = 'gpt-4o'
 
+@description('Azure OpenAI endpoint — the dedicated OpenAI kind gets a hashed suffix (e.g. https://myacct-1060f.openai.azure.com); get it via: az cognitiveservices account show -n <acct> -g <rg> --query properties.endpoint')
+param openaiEndpoint string = 'https://aoi-cc-dev-1060f.openai.azure.com'
+
+@description('Document Intelligence endpoint — regional shared endpoint (e.g. https://australiaeast.api.cognitive.microsoft.com); get it via: az cognitiveservices account show -n <acct> -g <rg> --query properties.endpoint')
+param diEndpoint string = 'https://australiaeast.api.cognitive.microsoft.com'
+
 @description('Create optional artifact Storage account for job logs/packages')
 param enableStorage bool = true
 
 var appName = 'course-converter-${environment}'
 var kvName = 'cv-${environment}-kv'
-var kvId = '${subscription().resourceId}keyvault/vaults/${kvName}'
+var kvId = '/subscriptions/${subscription().id}/resourceGroups/${resourceGroup().name}/providers/Microsoft.KeyVault/vaults/${kvName}'
 
 resource appPlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: 'plan-${environment}'
@@ -66,7 +64,7 @@ resource appPlan 'Microsoft.Web/serverfarms@2023-12-01' = {
   properties: { reserved: true }
   sku: {
     name: planSku
-    tier: planSku[0] == 'B' ? 'Basic' : 'ElasticPremium'
+    tier: (planSku == 'B1' || planSku == 'B2') ? 'Basic' : 'ElasticPremium'
   }
 }
 
@@ -93,19 +91,21 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
     siteConfig: {
       linuxFxVersion: 'PYTHON|3.11'
       alwaysOn: false
-      ftpState: 'Disabled'
+      ftpsState: 'Disabled'
       minTlsVersion: '1.2'
       appSettings: [
         { name: 'PYTHON_VERSION', value: '3.11' }
         { name: 'PYTHON_ENABLE_SITE_PACKAGES', value: '1' }
-        { name: 'AZURE_OPENAI_ENDPOINT', value: reference(openaiId, '2023-05-01-preview').properties.endpoint }
+        { name: 'AZURE_OPENAI_ENDPOINT', value: openaiEndpoint }
         { name: 'AZURE_OPENAI_DEPLOYMENT', value: openaiDeployment }
         { name: 'AZURE_OPENAI_API_VERSION', value: '2024-06-01' }
-        { name: 'AZURE_DI_ENDPOINT', value: reference(diId, '2023-07-01-preview').properties.endpoint }
+        { name: 'AZURE_DI_ENDPOINT', value: diEndpoint }
         // Optional keys — set in Key Vault only if you use key auth:
-        { name: 'AZURE_OPENAI_API_KEY', value: kvId }
+        // (value must be the vault URI — that's what App Service key-vault
+        //  references accept; the __SECRET_NAME sibling selects the secret)
+        { name: 'AZURE_OPENAI_API_KEY', value: 'https://${kvName}.vault.azure.net/' }
         { name: 'AZURE_OPENAI_API_KEY__SECRET_NAME', value: 'AOAI-API-KEY' }
-        { name: 'AZURE_DI_API_KEY', value: kvId }
+        { name: 'AZURE_DI_API_KEY', value: 'https://${kvName}.vault.azure.net/' }
         { name: 'AZURE_DI_API_KEY__SECRET_NAME', value: 'DI-API-KEY' }
         // App wiring
         { name: 'CANVAS_IMPORT_SCRIPT', value: '/home/site/wwwroot/vendor/canvas_import.py' }
@@ -117,25 +117,11 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
   }
 }
 
-resource openaiRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid('${kvId}openai-user')
-  scope: openaiId
-  properties: {
-    roleDefinitionId: subscription().resourceId('Microsoft.Authorization/roleDefinitions/5e5c6e2c-d79b-4b84-bc6e-6d45d1100e05') // Cognitive Services OpenAI User
-    principalId: app.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
-
-resource diRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid('${kvId}di-user')
-  scope: diId
-  properties: {
-    roleDefinitionId: subscription().resourceId('Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-874b-40485cba3eac') // Cognitive Services User
-    principalId: app.identity.principalId
-    principalType: 'ServicePrincipal'
-  }
-}
+// NOTE: the Cognitive Services role assignments (OpenAI User / Cognitive
+// Services User on the AOAI + DI accounts) are created out-of-band with
+// `az role assignment create` (see deploy docs) because Bicep BCP139
+// blocks role assignments scoped to existing resources outside the
+// template's scope.
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' = if (enableStorage) {
   name: 'cvc${environment}${uniqueString(subscription().id)}'
@@ -151,9 +137,9 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-01-01' = if (enableStor
 
 resource storageRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (enableStorage) {
   name: guid('${kvId}blob-reader')
-  scope: storage.id
+  scope: storage
   properties: {
-    roleDefinitionId: subscription().resourceId('Microsoft.Authorization/roleDefinitions/ba92f5b4-2d11-453d-a403-e96b0029c9fe') // Storage Blob Data Contributor
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe') // Storage Blob Data Contributor
     principalId: app.identity.principalId
     principalType: 'ServicePrincipal'
   }
@@ -164,13 +150,20 @@ output appIdentityPrincipalId string = app.identity.principalId
 output keyVaultUri string = kv.properties.vaultUri
 output storageAccount string = enableStorage ? storage.name : ''
 
-// resource IDs for the existing AI services (used by the role assignments)
-resource openaiId 'Microsoft.CognitiveServices/accounts@2023-05-01-preview' existing = {
-  name: openaiResourceName
-  scope: resourceGroup(openaiResourceGroup)
-}
+// (AI service endpoints are NOT derivable from the resource name: dedicated
+//  OpenAI accounts get a hashed suffix (https://<name>-xxxx.openai.azure.com)
+//  and Document Intelligence uses a regional shared endpoint
+//  (https://<region>.api.cognitive.microsoft.com). Pass them in via the
+//  openaiEndpoint / diEndpoint params — see
+//  az cognitiveservices account show -n <acct> -g <rg> --query properties.endpoint)
 
-resource diId 'Microsoft.DocumentIntelligence/accounts@2023-07-01-preview' existing = {
-  name: diResourceName
-  scope: resourceGroup(diResourceGroup)
+// App identity needs to read the KV secrets behind the key-vault references.
+resource kvSecretRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid('${kvId}secrets-user')
+  scope: kv
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6') // Key Vault Secrets User
+    principalId: app.identity.principalId
+    principalType: 'ServicePrincipal'
+  }
 }

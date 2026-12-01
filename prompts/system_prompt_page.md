@@ -54,15 +54,17 @@ Directive field names are case-sensitive and exact. `POINTS`/`REQUIRED_PERCENT` 
 11. `POINTS` must equal the number of `## Question N` headings exactly. `REQUIRED_PERCENT` must be present.
 12. If the source groups questions under shared context (a code sample, a scenario, a document extract), emit it once as `## Stimulus <ID>` before the questions that use it, and add a line `STIMULUS_ID: <ID>` at the top of each such question, plus the instruction line `**Use Stimulus <ID> to answer Questions <n>[-<n>]**.`.
 13. Quiz questions must be answerable from the material provided in the page/stimuli — do not write questions whose answer depends on content you added yourself.
+14. If the source gives questions as bare stems (no options or answers), **author the `A.`/`B.`/`C.` options and the `**Answer: X**` line yourself** using only facts present in the assigned source sections: the correct option states a fact that is in the source; the distractors are plausible but wrong. Authoring options is expected quiz authoring — it is NOT fabrication, and it is NOT grounds for a placeholder.
+15. If the source gives no questions at all, build 2-4 multiple-choice questions from the most assessable facts in the assigned source sections (the correct answer must always be a fact stated in the source), and set POINTS accordingly.
 
 ### Media
-14. Reference images only as `media/<filename>` (e.g. `![Alt text](media/figure-01.png)`). Only reference files that exist in the package manifest given to you. If no image is provided for a figure, write the placeholder text instead of an image reference.
+16. Reference images only as `media/<filename>` (e.g. `![Alt text](media/figure-01.png)`). Only reference files that exist in the package manifest given to you. If no image is provided for a figure, write the placeholder text instead of an image reference.
 
 ### Structure and tone
-15. Student-facing, plain Australian English, short paragraphs. No filler ("Great question", "In this page we will…"). Start with the title, then the content.
-16. OVERVIEW pages follow the course cadence: welcome, learning outcomes, structure (with durations), deliverables, navigation to the session's other pages.
-17. Keep every page self-contained: a student reading only this page must not be missing a fact that the source gives it.
-18. Do not repeat content that belongs to another page in this session; if the source slice contains it, include it only where the spec assigned it.
+17. Student-facing, plain Australian English, short paragraphs. No filler ("Great question", "In this page we will…"). Start with the title, then the content.
+18. OVERVIEW pages follow the course cadence: welcome, learning outcomes, structure (with durations), deliverables, navigation to the session's other pages.
+19. Keep every page self-contained: a student reading only this page must not be missing a fact that the source gives it.
+20. Do not repeat content that belongs to another page in this session; if the source slice contains it, include it only where the spec assigned it.
 
 ## Self-check before emitting (run all of these)
 
@@ -74,4 +76,4 @@ Directive field names are case-sensitive and exact. `POINTS`/`REQUIRED_PERCENT` 
 - [ ] Every `media/` reference is in the manifest; otherwise a text placeholder.
 - [ ] Output is exactly one page block, no prose around it.
 
-If the source sections are insufficient for the page type (e.g. a quiz with no assessable content in the source), emit the page with a single `[Placeholder: ...]` block and the lecturer-instruction note instead of inventing questions. An honest placeholder is always acceptable; a fabricated one is a failure.
+A placeholder quiz is only acceptable when the assigned source contains zero assessable content. If the source provides questions (even as bare stems) or assessable facts, a placeholder is a failure — author the questions per rules 14-15.

@@ -13,8 +13,10 @@ DELETE /api/v1/deploy/{job_id}   -> cancel a running import
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 
+from .. import audit
+from ..auth import AuthContext, require_auth
 from ..config import settings
 from ..jobs import Job, store
 from ..runner import run_import
@@ -23,13 +25,14 @@ from ..security import new_job_id, token_from_header
 router = APIRouter(prefix="/api/v1/deploy", tags=["deploy"])
 
 
-@router.post("", status_code=202)
+@router.post("", status_code=202, dependencies=[Depends(require_auth)])
 async def deploy(
     package: UploadFile = File(..., description="course package ZIP (MD + media/ + context.json)"),
     course_id: int = Form(None, description="Canvas course ID"),  # type: ignore[assignment]
     canvas_url: str | None = Form(None),
     media_folder: str | None = Form(None, description='course files folder for media (default "Course Images")'),
     x_canvas_token: str | None = Header(None, alias="X-Canvas-Token"),
+    identity: AuthContext = Depends(require_auth),
 ) -> dict:
     token = _token(x_canvas_token)
     course_id = course_id if course_id is not None else settings.canvas_default_course_id
@@ -52,6 +55,7 @@ async def deploy(
             "canvas_url": canvas_url or settings.canvas_default_url,
             "media_folder": media_folder or settings.canvas_default_media_folder,
             "package_bytes": len(data),
+            "user": identity.upn,
         },
     )
     store.add(job)
@@ -60,15 +64,31 @@ async def deploy(
 
     job.status = "running"
     threading.Thread(
-        target=run_import,
+        target=_run_deploy,
         args=(job, data, course_id, canvas_url or settings.canvas_default_url,
-              media_folder or settings.canvas_default_media_folder),
+              media_folder or settings.canvas_default_media_folder, identity.upn),
         daemon=True,
     ).start()
     return {"job_id": job.id, "status": job.status}
 
 
-@router.get("/{job_id}")
+def _run_deploy(job: Job, data: bytes, course_id: int, canvas_url: str,
+                media_folder: str, user: str) -> None:
+    t0 = audit.now_ms()
+    run_import(job, data, course_id, canvas_url, media_folder)
+    audit.record(
+        user=user,
+        action="deploy",
+        course=f"Canvas course {course_id}",
+        status=job.status,
+        duration_ms=audit.now_ms() - t0,
+        bytes_in=job.detail.get("package_bytes"),
+        job_id=job.id,
+        detail={"course_id": course_id, "exit_code": job.exit_code},
+    )
+
+
+@router.get("/{job_id}", dependencies=[Depends(require_auth)])
 def get_deploy(job_id: str, logs: int = Query(200, ge=0, le=2000)) -> dict:
     job = store.get(job_id)
     if job is None or job.kind != "deploy":
@@ -76,7 +96,7 @@ def get_deploy(job_id: str, logs: int = Query(200, ge=0, le=2000)) -> dict:
     return job.snapshot(include_logs=logs > 0, log_tail=logs)
 
 
-@router.delete("/{job_id}")
+@router.delete("/{job_id}", dependencies=[Depends(require_auth)])
 def cancel_deploy(job_id: str) -> dict:
     if store.request_cancel(job_id):
         job = store.get(job_id)

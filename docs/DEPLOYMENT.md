@@ -52,32 +52,33 @@ by default to the platform) and review monthly.
 
 ## 3. Build & deploy the app
 
-The app is a plain Python package tree; zip-deploy it to the App Service
-(wwwroot layout must contain: `processor/`, `prompts/`, `deployer/`,
-`deployer/vendor/canvas_import.py`).
+`make_deploy_zip.py` assembles the flat wwwroot layout App Service
+(PYTHON|3.11) expects: `requirements.txt` at the root (App Service pip-installs
+it on deploy), an `app.py` entry module, a `startup.sh` startup command, and
+both packages flattened to the root (`course_converter_api/`, `processor/`)
+plus `prompts/` and `vendor/canvas_import.py`.
 
 ```powershell
 cd C:\Source\repos\course-converter
 
 # your import script — COPY, never move; and NEVER include.py
-Copy-Item ..\auto-canvas\canvas_import.py `
-          deployer\vendor\canvas_import.py
+Copy-Item ..\auto-canvas\canvas_import.py deployer\vendor\canvas_import.py
 
-# build wheel-free zip (App Service pip-installs on start)
-Compress-Archive -Path processor,prompts,deployer -DestinationPath cc-app.zip
+# build the deployment zip (dist/cc-app.zip)
+python make_deploy_zip.py
 
-az webapp deploy `
-  --name course-converter-prod `
-  --resource-group <rg> `
-  --src .\cc-app.zip `
-  --type zip
+$rg = "<rg>"
+az webapp deploy --name course-converter-prod -g $rg --src .\dist\cc-app.zip --type zip
 
-# App Service must pip-install the two packages on start. Two ways:
-#  (a) start command (recommended, explicit):
-az webapp config set --name course-converter-prod --resource-group <rg> `
-  --startup-command "pip install -q ./processor ./deployer && uvicorn course_converter_api.main:app --host 0.0.0.0 --port \$PORT"
-#  (b) or use the container path: deployer/Dockerfile + an ACR
+# Python 3.11 stack has no FastAPI auto-detection (that's 3.14+), so set the
+# startup command explicitly — startup.sh runs:
+#   python -m uvicorn app:app --host 0.0.0.0 --port 8000
+az webapp config set --name course-converter-prod -g $rg --startup-file "startup.sh"
 ```
+
+The Bicep already points `CANVAS_IMPORT_SCRIPT` at
+`/home/site/wwwroot/vendor/canvas_import.py` and `PROMPT_DIR` at
+`/home/site/wwwroot/prompts`, matching this layout.
 
 ## 4. Smoke test (from your machine)
 
