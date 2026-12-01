@@ -1,76 +1,121 @@
-"""Optional approved-email allow-list (a second gate on top of the domain check).
+"""Sign-in allow-list — the access gate the admin manages via the People tab.
 
-The primary login gate is the domain restriction + a magic code proving mailbox
-control. This module adds an OPTIONAL allow-list: if a user list is configured
-(USERS_JSON app setting, or USERS_FILE in dev), only those emails may sign in.
-If no list is configured, ANY address in the allowed domain may sign in (they
-still must pass the magic-code step).
+The admin (ADMIN_EMAIL) can always sign in (they manage the list). Everyone
+else can sign in only while they're in the allow-list. Add a person in the
+People tab -> they can sign in. Remove them -> they're blocked.
 
-Accepted shapes (JSON array):
-    ["someone@nmtafe.wa.edu.au", "other@nmtafe.wa.edu.au"]
-    [{"email": "someone@nmtafe.wa.edu.au", "name": "...", "active": true}, ...]
+Stored in a JSON file at USERS_FILE (default ``data/users.json`` on the app
+disk); survives restarts. Accepted shapes (JSON array):
+    ["someone@nmtafe.wa.edu.au", ...]
+    [{"email": "someone@nmtafe.wa.edu.au", "active": true}, ...]
 """
 from __future__ import annotations
 
 import json
 import os
+import threading
 from typing import Any
 
 from .config import settings
 
 
-def _load_raw() -> list[Any] | None:
-    """Return the raw list from config, or None if no allow-list is set."""
+_lock = threading.Lock()
+
+
+def _path() -> str:
+    return (settings.users_file or "").strip() or "data/users.json"
+
+
+def _admin() -> str:
+    return (settings.admin_email or "").strip().lower()
+
+
+def _read() -> list[str]:
+    """Read the allow-list (empty if the source is missing/invalid)."""
     raw = (settings.users_json or "").strip()
+    p = _path()
+    source: Any = None
     if raw:
         try:
-            data = json.loads(raw)
-            return data if isinstance(data, list) else []
+            source = json.loads(raw)
         except json.JSONDecodeError:
-            return []
-    path = (settings.users_file or "").strip()
-    if path and os.path.isfile(path):
+            source = []
+    elif p and os.path.isfile(p):
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, list) else []
+            with open(p, encoding="utf-8") as f:
+                source = json.load(f)
         except (json.JSONDecodeError, OSError):
-            return []
-    return None  # no allow-list configured
-
-
-def configured() -> bool:
-    """True if an allow-list is present (even if empty)."""
-    return _load_raw() is not None
-
-
-def _emails() -> set[str]:
-    data = _load_raw()
-    if data is None:
-        return set()
-    out: set[str] = set()
-    for item in data:
+            source = []
+    out: list[str] = []
+    for item in source if isinstance(source, list) else []:
         if isinstance(item, str):
             e = item.strip().lower()
             if e:
-                out.add(e)
+                out.append(e)
         elif isinstance(item, dict):
             e = (item.get("email") or "").strip().lower()
-            active = item.get("active", True)
-            if e and active:
-                out.add(e)
-    return out
+            if e and item.get("active", True):
+                out.append(e)
+    seen: set[str] = set()
+    res: list[str] = []
+    for e in out:
+        if e not in seen:
+            seen.add(e)
+            res.append(e)
+    return res
+
+
+def _write(emails: list[str]) -> None:
+    p = _path()
+    d = os.path.dirname(p)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(sorted(set(emails)), f, indent=2)
+    os.replace(tmp, p)
 
 
 def is_allowed(email: str) -> bool:
-    """Gate: no allow-list -> allow; allow-list set -> email must be in it."""
+    """Gate: the admin always passes; everyone else must be in the allow-list."""
     e = (email or "").strip().lower()
     if not e:
         return False
-    if not configured():
+    a = _admin()
+    if a and e == a:
         return True
-    return e in _emails()
+    return e in _read()
 
 
 def list_allowed() -> list[str]:
-    return sorted(_emails())
+    a = _admin()
+    lst = _read()
+    if a and a not in lst:
+        lst = [a] + lst
+    return sorted(set(lst))
+
+
+def add_allowed(email: str) -> list[str]:
+    e = (email or "").strip().lower()
+    with _lock:
+        lst = _read()
+        if e and e not in lst:
+            lst.append(e)
+        _write(lst)
+    return list_allowed()
+
+
+def remove_allowed(email: str) -> list[str]:
+    e = (email or "").strip().lower()
+    a = _admin()
+    if a and e == a:
+        raise ValueError("you can't remove the admin — you're always able to sign in")
+    with _lock:
+        lst = [x for x in _read() if x != e]
+        _write(lst)
+    return list_allowed()
+
+
+def configured() -> bool:
+    """The allow-list is always the gate now (the admin bypass is separate)."""
+    return True

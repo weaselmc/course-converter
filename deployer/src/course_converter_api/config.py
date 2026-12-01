@@ -35,10 +35,10 @@ class Settings(BaseSettings):
     # sign in (they still must receive the code); set one of these to restrict
     # to specific people.
     #   USERS_JSON  -> inline JSON array of emails (app setting; survives redeploys)
-    #   USERS_FILE  -> path to a JSON array file (local dev)
+    #   USERS_FILE  -> path to a JSON array file (default: the app-disk allow-list)
     # Shape: ["a@nmtafe.wa.edu.au", ...] or [{"email","name","active"}, ...]
     users_json: str = ""
-    users_file: str = ""
+    users_file: str = "data/users.json"
     # Signed session cookie (stateless HMAC). SESSION_SECRET shares the key
     # across workers; if empty it is generated at startup (sessions drop on
     # restart, which is acceptable for this internal tool).

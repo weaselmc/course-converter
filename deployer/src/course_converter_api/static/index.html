@@ -233,15 +233,15 @@
     <div class="grid2">
       <div class="card">
         <h2>Add a person</h2>
-        <p class="hint">Send a TAFE colleague a sign-in activation. Mailgun emails them a one-time
-        link to click; after that they can sign in with their email + code. Free tier: up to 5 people.</p>
+        <p class="hint">Add a TAFE colleague's email so they can sign in. Block them any time to
+        remove access. Only @nmtafe.wa.edu.au addresses can be added, and you (the admin) can always sign in.</p>
         <form id="add-person-form" autocomplete="off">
           <label class="field">
             <span>TAFE email</span>
             <input class="input" id="add-email" type="email" required placeholder="colleague@nmtafe.wa.edu.au">
           </label>
           <div class="error" id="add-error" hidden></div>
-          <button class="btn primary" id="add-person-btn" type="submit">Add &amp; send activation</button>
+          <button class="btn primary" id="add-person-btn" type="submit">Add</button>
         </form>
         <p class="login-foot" id="add-msg"></p>
       </div>

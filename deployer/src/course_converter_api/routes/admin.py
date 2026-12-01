@@ -1,19 +1,19 @@
-"""Admin — manage who can sign in (Mailgun authorized recipients).
+"""Admin — manage who can sign in (the People tab / allow-list).
 
-Only the configured admin (owner, ADMIN_EMAIL) can use these. They let the owner
-add a TAFE address (which triggers Mailgun to send that person an activation
-email), see who's been added / activated, and remove someone to free a slot.
+Only the configured admin (owner, ADMIN_EMAIL) can use these. Adding a TAFE
+address lets it sign in; removing one blocks it. The admin themselves is always
+able to sign in, so they can't lock themselves out.
 
-  GET    /api/v1/admin/recipients           -> list (email + activated + limit)
-  POST   /api/v1/admin/recipients  {email}  -> add + send activation email
-  DELETE /api/v1/admin/recipients/{email}   -> remove
+  GET    /api/v1/admin/recipients           -> list who can sign in
+  POST   /api/v1/admin/recipients  {email}  -> allow a TAFE address to sign in
+  DELETE /api/v1/admin/recipients/{email}   -> block (remove) a TAFE address
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import recipients as mg
+from .. import userstore
 from ..auth import AuthContext, is_admin, require_auth
 from ..config import settings
 
@@ -36,29 +36,44 @@ def _domain_ok(email: str) -> bool:
     return (e.endswith("@" + dom)) if dom else True
 
 
+def _people() -> list[dict]:
+    return [{"email": e, "can_sign_in": True} for e in userstore.list_allowed()]
+
+
 @router.get("/recipients")
 def list_recipients(ctx: AuthContext = Depends(require_admin)) -> dict:
-    return mg.list_recipients()
+    people = _people()
+    return {
+        "ok": True,
+        "recipients": people,
+        "count": len(people),
+        "domain": settings.login_allowed_domain,
+        "admin": settings.admin_email,
+    }
 
 
 @router.post("/recipients")
 def add_recipient(body: RecipientBody, ctx: AuthContext = Depends(require_admin)) -> dict:
     email = body.email.strip().lower()
     if not _domain_ok(email):
-        raise HTTPException(400, f"only @{(settings.login_allowed_domain)} addresses can be added")
-    r = mg.add_recipient(email)
-    if not r["ok"]:
-        raise HTTPException(400, "Mailgun rejected that address: " + (r.get("raw") or "unknown error")[:180])
+        raise HTTPException(400, f"only @{(settings.login_allowed_domain)} addresses can sign in")
+    userstore.add_allowed(email)
     return {
         "ok": True,
-        "recipient": r.get("recipient"),
-        "message": f"activation email sent to {email} — they must click the link in it to activate",
+        "recipients": _people(),
+        "message": f"{email} can now sign in",
     }
 
 
 @router.delete("/recipients/{email}")
 def remove_recipient(email: str, ctx: AuthContext = Depends(require_admin)) -> dict:
-    r = mg.remove_recipient(email.strip().lower())
-    if not r["ok"]:
-        raise HTTPException(400, "Mailgun could not remove that address: " + (r.get("raw") or "unknown error")[:180])
-    return {"ok": True, "message": r.get("message") or f"removed {email}"}
+    e = email.strip().lower()
+    try:
+        userstore.remove_allowed(e)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return {
+        "ok": True,
+        "recipients": _people(),
+        "message": f"{e} is now blocked from signing in",
+    }

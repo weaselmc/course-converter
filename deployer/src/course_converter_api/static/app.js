@@ -645,15 +645,16 @@ async function loadPeople() {
     body.innerHTML = '<tr><td colspan="3" class="hint">no one added yet — add a person on the left</td></tr>';
     return;
   }
+  const adminEmail = (d.admin || "").toLowerCase();
   body.innerHTML = recs
     .map((r) => {
-      const status = r.activated
-        ? '<span class="badge ok">activated</span>'
-        : '<span class="badge warn">awaiting activation</span>';
+      const status = r.email.toLowerCase() === adminEmail
+        ? '<span class="badge ok">you (admin)</span>'
+        : '<span class="badge ok">can sign in</span>';
       return `<tr>
         <td>${esc(r.email)}</td>
         <td>${status}</td>
-        <td><button class="btn tiny" data-remove="${esc(r.email)}">Remove</button></td>
+        <td><button class="btn tiny" data-remove="${esc(r.email)}">Block</button></td>
       </tr>`;
     })
     .join("");
@@ -686,7 +687,7 @@ async function addPerson() {
 }
 
 async function removePerson(email) {
-  if (!confirm(`Remove ${email}? They will no longer receive sign-in codes.`)) return;
+  if (!confirm(`Block ${email}? They will no longer be able to sign in.`)) return;
   try {
     await api("/api/v1/admin/recipients/" + encodeURIComponent(email), { method: "DELETE" });
     loadPeople();
