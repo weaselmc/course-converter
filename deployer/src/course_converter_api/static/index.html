@@ -7,6 +7,32 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- Login overlay (shown when signed out). The app underneath stays mounted
+     but hidden until /api/v1/session says we're in. -->
+<div class="login-overlay" id="login-overlay" hidden>
+  <div class="login-card">
+    <div class="brand-mark big">CC</div>
+    <h1>Course Converter</h1>
+    <p class="hint">TAFE course material → Canvas-ready Markdown.<br>
+    Sign in with your TAFE email and passphrase.</p>
+    <form id="login-form" autocomplete="off">
+      <label class="field">
+        <span>TAFE email</span>
+        <input class="input" id="login-email" type="email" required autocomplete="off"
+               placeholder="you@nmtafe.wa.edu.au">
+      </label>
+      <label class="field">
+        <span>Passphrase</span>
+        <input class="input" id="login-pass" type="password" required
+               placeholder="your passphrase">
+      </label>
+      <div class="error" id="login-error" hidden></div>
+      <button class="btn primary block" id="login-go" type="submit">Sign in</button>
+    </form>
+    <p class="login-foot" id="login-foot"></p>
+  </div>
+</div>
+
 <header class="topbar">
   <div class="brand">
     <span class="brand-mark">CC</span>
@@ -17,7 +43,7 @@
   </div>
   <div class="userbox" id="userbox">
     <span class="user-chip" id="user-chip" title="">checking…</span>
-    <a class="signout" id="signout-link" href="/signout" hidden>Sign out</a>
+    <a class="signout" id="signout-link" href="#" hidden>Sign out</a>
   </div>
 </header>
 

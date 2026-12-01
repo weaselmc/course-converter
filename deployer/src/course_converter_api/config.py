@@ -30,6 +30,22 @@ class Settings(BaseSettings):
     # When auth is not required, this identity is used for audit trails.
     dev_user: str = "dev-user"
 
+    # Local user database (login gate) — the primary auth path when you do
+    # NOT have a Microsoft Entra app registration. An explicit allow-list of
+    # approved users; each has their own passphrase (PBKDF2-hashed, never
+    # stored in plain text).
+    #   USERS_JSON  -> inline JSON array (app setting; survives redeploys)
+    #   USERS_FILE  -> path to a JSON array file (local dev)
+    # Shape: [{"email","name","salt","hash","active"}]
+    users_json: str = ""
+    users_file: str = ""
+    # Signed session cookie (stateless HMAC). SESSION_SECRET shares the key
+    # across workers; if empty it is generated at startup (sessions drop on
+    # restart, which is acceptable for this internal tool).
+    session_secret: str = ""
+    session_cookie_name: str = "cc_session"
+    session_max_age_seconds: int = 43200  # 12 hours
+
     # Usage/course tracking (JSONL; app disk — export via /api/v1/audit/export)
     audit_path: str = "audit/usage.jsonl"
 

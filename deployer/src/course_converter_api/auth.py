@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
+from . import sessions, userstore
 from .config import settings
 
 CLIENT_PRINCIPAL_HEADER = "X-MS-CLIENT-PRINCIPAL"
@@ -35,8 +36,9 @@ class AuthContext:
 
     upn: str                 # e.g. Mark.Buttsworth@nmtafe.wa.edu.au
     name: str = ""
-    tenant_id: str = ""      # tid
-    object_id: str = ""      # oid
+    tenant_id: str = ""      # tid (platform path only)
+    object_id: str = ""      # oid (platform path only)
+    method: str = "local"    # "local" | "platform" | "dev"
 
     @property
     def display(self) -> str:
@@ -74,33 +76,58 @@ def parse_client_principal(header_value: str | None) -> AuthContext | None:
         name=str(claims.get("name") or data.get("name") or "").strip(),
         tenant_id=str(claims.get("tid") or data.get("tid") or "").strip(),
         object_id=str(claims.get("oid") or data.get("oid") or "").strip(),
+        method="platform",
     )
+
+
+def _from_session(request: Request) -> AuthContext | None:
+    """Resolve identity from the local-user-database session cookie."""
+    token = request.cookies.get(settings.session_cookie_name)
+    got = sessions.validate_token(token)
+    if not got:
+        return None
+    email, name = got
+    # The user may have been removed/deactivated since the cookie was minted.
+    u = userstore.find(email)
+    if u is None or not u.get("active", True):
+        return None
+    return AuthContext(upn=email, name=name or email, method="local")
+
+
+def resolve_identity(request: Request) -> AuthContext | None:
+    """Best-effort identity: session cookie first, then platform header."""
+    ctx = _from_session(request)
+    if ctx is not None:
+        return ctx
+    ctx = parse_client_principal(request.headers.get(CLIENT_PRINCIPAL_HEADER))
+    if ctx is not None:
+        if settings.auth_tenant_id and ctx.tenant_id and ctx.tenant_id != settings.auth_tenant_id:
+            return None
+        return ctx
+    return None
 
 
 async def require_auth(request: Request) -> AuthContext:
     """FastAPI dependency: resolve the caller's identity or reject.
 
-    - AUTH_REQUIRED=*** -> dev identity, no header needed.
-    - AUTH_REQUIRED=*** -> X-MS-CLIENT-PRINCIPAL must be present and
-      (if AUTH_TENANT_ID is set) must belong to that tenant.
+    - AUTH_REQUIRED=*** -> dev identity, no credentials needed.
+    - AUTH_REQUIRED=*** -> a valid local-user-database session cookie OR a
+      valid platform-injected principal is required.
     """
     if not settings.auth_required:
-        return AuthContext(upn=settings.dev_user, name="Local dev")
+        return AuthContext(upn=settings.dev_user, name="Local dev", method="dev")
 
-    ctx = parse_client_principal(request.headers.get(CLIENT_PRINCIPAL_HEADER))
+    ctx = resolve_identity(request)
     if ctx is None:
         raise HTTPException(
             401,
-            "not signed in — sign in with your TAFE account (platform authentication)",
+            "not signed in — enter your TAFE email and passphrase on the login page",
         )
-    if settings.auth_tenant_id and ctx.tenant_id and ctx.tenant_id != settings.auth_tenant_id:
-        raise HTTPException(403, f"tenant not permitted (expected {settings.auth_tenant_id})")
     return ctx
 
 
 def current_identity(request: Request) -> AuthContext:
-    """Same as require_auth but never raises (for read-only /me in dev)."""
+    """Same as require_auth but never raises (for read-only /me)."""
     if not settings.auth_required:
-        return AuthContext(upn=settings.dev_user, name="Local dev")
-    ctx = parse_client_principal(request.headers.get(CLIENT_PRINCIPAL_HEADER))
-    return ctx or AuthContext(upn="(not signed in)")
+        return AuthContext(upn=settings.dev_user, name="Local dev", method="dev")
+    return resolve_identity(request) or AuthContext(upn="(not signed in)", method="dev")

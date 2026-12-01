@@ -17,10 +17,12 @@ def me(request: Request) -> dict:
     ctx = current_identity(request)
     from ..config import settings
 
+    signed_in = bool(ctx.upn) and ctx.upn != "(not signed in)"
     return {
-        "signed_in": settings.auth_required or bool(ctx.upn),
+        "signed_in": signed_in,
         "upn": ctx.upn,
         "name": ctx.name,
         "tenant_id": ctx.tenant_id or settings.auth_tenant_id,
+        "method": ctx.method,
         "auth_required": settings.auth_required,
     }

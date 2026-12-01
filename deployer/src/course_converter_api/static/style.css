@@ -189,3 +189,39 @@ input.input:focus, select.input:focus, textarea:focus {
   display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px;
 }
 .foot a { color: var(--muted); }
+
+/* ── login overlay ── */
+body.locked header.topbar,
+body.locked main,
+body.locked footer.foot { display: none; }
+.login-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(1200px 500px at 50% -10%, #123c63 0%, transparent 60%),
+    #0a2e50;
+}
+.login-overlay[hidden] { display: none; }
+.login-card {
+  width: 100%; max-width: 380px;
+  background: var(--card); border-radius: 14px;
+  padding: 30px 30px 24px; box-shadow: 0 24px 60px rgba(0,0,0,.35);
+  text-align: center;
+}
+.login-card .brand-mark.big {
+  width: 56px; height: 56px; font-size: 20px; margin: 0 auto 14px;
+  background: #1668b0;
+}
+.login-card h1 { margin: 0 0 6px; font-size: 20px; font-weight: 700; color: var(--ink); }
+.login-card .hint { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+.login-card .field { text-align: left; display: block; margin-bottom: 14px; }
+.login-card .field span { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+.login-card .input {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px;
+  font-size: 14px; background: #fff; color: var(--ink);
+}
+.login-card .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.login-card .error { text-align: left; }
+.login-card .btn.block { width: 100%; margin-top: 6px; }
+.login-foot { margin: 16px 0 0; font-size: 11.5px; color: var(--muted); }

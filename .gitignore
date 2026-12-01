@@ -4,6 +4,7 @@
 include.py
 *.pem
 *.pfx
+users.json          # approved-user list (salted passphrase hashes) — credential data
 
 # Python
 __pycache__/

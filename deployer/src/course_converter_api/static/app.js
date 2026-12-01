@@ -155,20 +155,71 @@ function md2html(md) {
 /* ────────────────────────── auth ────────────────────────── */
 
 async function loadUser() {
+  let me;
   try {
-    const me = await api("/api/v1/me");
-    state.user = me;
-    const chip = $("user-chip");
-    chip.textContent = me.name || me.upn || "—";
-    chip.title = me.upn || "";
-    chip.classList.toggle("anon", !me.signed_in);
-    $("foot-user").textContent = me.upn || "";
-    if (me.signed_in) $("signout-link").hidden = false;
+    me = await api("/api/v1/me");
   } catch {
-    $("user-chip").textContent = "not signed in";
-    $("user-chip").classList.add("anon");
+    me = { signed_in: false, upn: "", name: "", auth_required: true };
   }
+  state.user = me;
+
+  if (!me.signed_in) {
+    if (me.auth_required) showLogin();
+    else { $("user-chip").textContent = me.upn || "dev"; $("user-chip").classList.add("anon"); }
+    return;
+  }
+
+  // signed in
+  $("login-overlay").hidden = true;
+  document.body.classList.remove("locked");
+  const chip = $("user-chip");
+  chip.textContent = me.name || me.upn || "—";
+  chip.title = me.upn || "";
+  chip.classList.remove("anon");
+  $("foot-user").textContent = me.upn || "";
+  $("signout-link").hidden = false;
 }
+
+function showLogin() {
+  const ov = $("login-overlay");
+  ov.hidden = false;
+  document.body.classList.add("locked");
+  const email = $("login-email");
+  if (email) setTimeout(() => email.focus(), 50);
+}
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  hideErr("login-error");
+  const email = $("login-email").value.trim();
+  const pass = $("login-pass").value;
+  const btn = $("login-go");
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/v1/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, passphrase: pass }),
+    });
+    if (!res.ok) {
+      let msg = "sign-in failed";
+      try { const b = await res.json(); if (b && b.detail) msg = typeof b.detail === "string" ? b.detail : JSON.stringify(b.detail); } catch {}
+      showErr("login-error", msg);
+      return;
+    }
+    window.location.reload();
+  } catch {
+    showErr("login-error", "network error — please try again");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("signout-link").addEventListener("click", async (e) => {
+  e.preventDefault();
+  try { await fetch("/api/v1/logout", { method: "POST" }); } catch {}
+  window.location.reload();
+});
 
 /* ────────────────────────── tabs ────────────────────────── */
 

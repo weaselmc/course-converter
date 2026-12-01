@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .routes import audit_routes, auth_routes, deployment, health, processing, refine
+from .routes import audit_routes, auth_routes, deployment, health, login, processing, refine
 
 
 @asynccontextmanager
@@ -41,6 +41,7 @@ app = FastAPI(
 # Keep CORS off by default; the UI is same-origin (served from this app).
 
 app.include_router(health.router)
+app.include_router(login.router)
 app.include_router(auth_routes.router)
 app.include_router(processing.router)
 app.include_router(refine.router)
