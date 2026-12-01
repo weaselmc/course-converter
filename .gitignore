@@ -4,7 +4,13 @@
 include.py
 *.pem
 *.pfx
-users.json          # approved-user list (salted passphrase hashes) — credential data
+# approved-user list (credential data)
+users.json
+# local credentials files (Mailgun / SendGrid / SMTP keys)
+*_creds.json
+mailgun_creds.json
+smtp_creds.json
+sendgrid_creds.json
 
 # Python
 __pycache__/

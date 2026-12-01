@@ -178,6 +178,9 @@ async function loadUser() {
   chip.classList.remove("anon");
   $("foot-user").textContent = me.upn || "";
   $("signout-link").hidden = false;
+  // People tab is admin-only
+  const peopleTab = $("tab-people");
+  if (peopleTab) peopleTab.hidden = !me.is_admin;
 }
 
 function showLogin() {
@@ -288,6 +291,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     $("panel-" + btn.dataset.panel).classList.add("active");
     if (btn.dataset.panel === "usage") loadUsage();
     if (btn.dataset.panel === "adjust") updateAjFromPkg();
+    if (btn.dataset.panel === "people") loadPeople();
   });
 });
 
@@ -623,6 +627,76 @@ async function loadUsage() {
 
 $("u-refresh").addEventListener("click", loadUsage);
 $("u-action").addEventListener("change", loadUsage);
+
+/* ────────────────────── people (admin) ────────────────────── */
+
+async function loadPeople() {
+  const body = $("people-body");
+  body.innerHTML = '<tr><td colspan="3" class="hint">loading…</td></tr>';
+  let d;
+  try {
+    d = await api("/api/v1/admin/recipients");
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="3" class="muted">${esc(e.message)}</td></tr>`;
+    return;
+  }
+  const recs = d.recipients || [];
+  if (!recs.length) {
+    body.innerHTML = '<tr><td colspan="3" class="hint">no one added yet — add a person on the left</td></tr>';
+    return;
+  }
+  body.innerHTML = recs
+    .map((r) => {
+      const status = r.activated
+        ? '<span class="badge ok">activated</span>'
+        : '<span class="badge warn">awaiting activation</span>';
+      return `<tr>
+        <td>${esc(r.email)}</td>
+        <td>${status}</td>
+        <td><button class="btn tiny" data-remove="${esc(r.email)}">Remove</button></td>
+      </tr>`;
+    })
+    .join("");
+  body.querySelectorAll("[data-remove]").forEach((b) =>
+    b.addEventListener("click", () => removePerson(b.dataset.remove))
+  );
+}
+
+async function addPerson() {
+  const email = $("add-email").value.trim();
+  hideErr("add-error");
+  $("add-msg").textContent = "";
+  if (!email) { showErr("add-error", "enter a TAFE email"); return; }
+  const btn = $("add-person-btn");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/v1/admin/recipients", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    $("add-msg").textContent = r.message || "activation email sent";
+    $("add-email").value = "";
+    loadPeople();
+  } catch (e) {
+    showErr("add-error", e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function removePerson(email) {
+  if (!confirm(`Remove ${email}? They will no longer receive sign-in codes.`)) return;
+  try {
+    await api("/api/v1/admin/recipients/" + encodeURIComponent(email), { method: "DELETE" });
+    loadPeople();
+  } catch (e) {
+    showErr("add-error", e.message);
+  }
+}
+
+$("add-person-form").addEventListener("submit", (e) => { e.preventDefault(); addPerson(); });
+$("refresh-people").addEventListener("click", loadPeople);
 
 /* ────────────────────────── boot ────────────────────────── */
 

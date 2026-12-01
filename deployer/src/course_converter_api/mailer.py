@@ -45,6 +45,8 @@ def send_verification_email(to_email: str, code: str) -> None:
         _send_smtp(to_email, code, ttl)
     elif backend == "sendgrid":
         _send_sendgrid(to_email, code, ttl)
+    elif backend == "mailgun":
+        _send_mailgun(to_email, code, ttl)
     else:
         _send_log(to_email, code, ttl)
 
@@ -100,3 +102,37 @@ def _send_sendgrid(to: str, code: str, ttl: int) -> None:
     with urllib.request.urlopen(req, timeout=30) as resp:
         resp.read()
     log.info("[mailer:sendgrid] sent code to %s", to)
+
+
+def _send_mailgun(to: str, code: str, ttl: int) -> None:
+    import base64
+    import urllib.parse
+    import urllib.request
+
+    if not settings.mailgun_key or not settings.mailgun_domain:
+        raise RuntimeError("MAILGUN_KEY / MAILGUN_DOMAIN are not set")
+    from_addr = settings.mailgun_from or f"Course Converter <you@{settings.mailgun_domain}>"
+    form = urllib.parse.urlencode(
+        {
+            "from": from_addr,
+            "to": to,
+            "subject": "Your Course Converter sign-in code",
+            "text": _code_text(code, ttl),
+        }
+    ).encode("utf-8")
+    auth = base64.b64encode(f"api:{settings.mailgun_key}".encode("utf-8")).decode("ascii")
+    url = f"https://api.mailgun.net/v3/{settings.mailgun_domain}/messages"
+    req = urllib.request.Request(
+        url,
+        data=form,
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        body = resp.read().decode("utf-8", "replace")
+        if resp.status >= 400:
+            raise RuntimeError(f"Mailgun error {resp.status}: {body[:200]}")
+    log.info("[mailer:mailgun] sent code to %s via %s", to, settings.mailgun_domain)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 
-from ..auth import AuthContext, current_identity, require_auth
+from ..auth import AuthContext, current_identity, is_admin, require_auth
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 
@@ -25,4 +25,5 @@ def me(request: Request) -> dict:
         "tenant_id": ctx.tenant_id or settings.auth_tenant_id,
         "method": ctx.method,
         "auth_required": settings.auth_required,
+        "is_admin": is_admin(ctx.upn),
     }

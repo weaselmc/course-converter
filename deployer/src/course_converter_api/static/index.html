@@ -60,6 +60,7 @@
     <button class="tab active" data-panel="new" role="tab" aria-selected="true">New course</button>
     <button class="tab" data-panel="adjust" role="tab" aria-selected="false">Adjust existing</button>
     <button class="tab" data-panel="usage" role="tab" aria-selected="false">Usage &amp; courses</button>
+    <button class="tab" data-panel="people" id="tab-people" role="tab" aria-selected="false" hidden>People</button>
   </nav>
 
   <!-- ══════════════ NEW COURSE ══════════════ -->
@@ -223,6 +224,35 @@
             <tbody id="u-cbody"></tbody>
           </table>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ PEOPLE (ADMIN) ══════════════ -->
+  <section class="panel" id="panel-people" hidden>
+    <div class="grid2">
+      <div class="card">
+        <h2>Add a person</h2>
+        <p class="hint">Send a TAFE colleague a sign-in activation. Mailgun emails them a one-time
+        link to click; after that they can sign in with their email + code. Free tier: up to 5 people.</p>
+        <form id="add-person-form" autocomplete="off">
+          <label class="field">
+            <span>TAFE email</span>
+            <input class="input" id="add-email" type="email" required placeholder="colleague@nmtafe.wa.edu.au">
+          </label>
+          <div class="error" id="add-error" hidden></div>
+          <button class="btn primary" id="add-person-btn" type="submit">Add &amp; send activation</button>
+        </form>
+        <p class="login-foot" id="add-msg"></p>
+      </div>
+      <div class="card">
+        <h2>Current access</h2>
+        <p class="hint">Who is set up to receive sign-in codes. “Activated” = they’ve clicked their link.</p>
+        <table class="table" id="people-table">
+          <thead><tr><th>Email</th><th>Status</th><th></th></tr></thead>
+          <tbody id="people-body"><tr><td colspan="3" class="hint">loading…</td></tr></tbody>
+        </table>
+        <button class="btn" id="refresh-people" type="button" style="margin-top:12px">↻ Refresh</button>
       </div>
     </div>
   </section>

@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .routes import audit_routes, auth_routes, deployment, health, login, processing, refine
+from .routes import admin, audit_routes, auth_routes, deployment, health, login, processing, refine
 
 
 @asynccontextmanager
@@ -47,6 +47,7 @@ app.include_router(processing.router)
 app.include_router(refine.router)
 app.include_router(deployment.router)
 app.include_router(audit_routes.router)
+app.include_router(admin.router)
 
 
 def _static_dir() -> Path | None:

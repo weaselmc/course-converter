@@ -54,11 +54,14 @@ class Settings(BaseSettings):
     login_code_max_attempts: int = 5
     login_request_max_per_window: int = 5  # request throttling
     login_request_window_seconds: int = 600
+    # The owner/admin who can manage sign-in access (People tab). Empty = no admin.
+    admin_email: str = ""
 
     # Email delivery for the verification code (MAIL_BACKEND).
     #   log      -> write the code to the app log (dev/test; NO real email)
     #   smtp     -> SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM
     #   sendgrid -> SENDGRID_KEY / SENDGRID_FROM
+    #   mailgun  -> MAILGUN_KEY / MAILGUN_DOMAIN / MAILGUN_FROM
     mail_backend: str = "log"
     smtp_host: str = ""
     smtp_port: int = 587
@@ -68,6 +71,9 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     sendgrid_key: str = ""
     sendgrid_from: str = ""
+    mailgun_key: str = ""
+    mailgun_domain: str = ""
+    mailgun_from: str = ""
     # Public base URL (used in the email, e.g. where to enter the code).
     app_public_url: str = "https://course-converter-dev.azurewebsites.net"
 

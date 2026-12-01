@@ -134,3 +134,11 @@ def current_identity(request: Request) -> AuthContext:
     if not settings.auth_required:
         return AuthContext(upn=settings.dev_user, name="Local dev", method="dev")
     return resolve_identity(request) or AuthContext(upn="(not signed in)", method="dev")
+
+
+def is_admin(user_upn: str) -> bool:
+    """True if ``user_upn`` is the configured admin (owner)."""
+    admin = (settings.admin_email or "").strip().lower()
+    if not admin:
+        return False
+    return (user_upn or "").strip().lower() == admin
