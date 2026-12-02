@@ -219,7 +219,14 @@ def convert_page(
 def _table_md(rows: list[list[str]]) -> str:
     if not rows:
         return ""
-    head, *body = rows
+    def _cell(c) -> str:
+        if isinstance(c, str):
+            return c.replace("\n", " ").replace("|", "\\|").strip()
+        if isinstance(c, (list, tuple)):
+            return " ".join(_cell(x) for x in c if str(x).strip())
+        return str(c).replace("\n", " ").replace("|", "\\|").strip()
+    head = [_cell(c) for c in rows[0]]
+    body = [[_cell(c) for c in r] for r in rows[1:]]
     out = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
     out += ["| " + " | ".join(r + [""] * (len(head) - len(r))) + " |" for r in body]
     return "\n".join(out)
