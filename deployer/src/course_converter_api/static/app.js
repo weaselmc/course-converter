@@ -933,6 +933,88 @@ async function removePerson(email) {
 $("add-person-form").addEventListener("submit", (e) => { e.preventDefault(); addPerson(); });
 $("refresh-people").addEventListener("click", loadPeople);
 
+/* ──────────────────────── Canvas download ──────────────────────── */
+
+$("cv-go").addEventListener("click", async () => {
+  const courseId = $("cv-course-id").value.trim();
+  if (!courseId) { showErr("cv-error", "Enter a Canvas course ID."); return; }
+  hideErr("cv-error");
+  $("cv-go").disabled = true;
+  setStatus("cv-status", "downloading from Canvas…");
+  $("cv-result").hidden = true;
+
+  try {
+    const r = await api("/api/v1/canvas/download", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        course_id: courseId,
+        canvas_url: $("cv-url").value.trim() || "https://learn.tafe.wa.edu.au",
+        context: $("cv-context").value.trim(),
+      }),
+    });
+    const jobId = r.job_id;
+    setStatus("cv-status", "processing…");
+    pollJob(`/api/v1/canvas/download/${jobId}`, {
+      onTick: (d) => {
+        setPill("cv-status", d.status);
+        if (d.status === "succeeded") {
+          renderCanvasResult(d);
+        }
+      },
+      onError: (e) => {
+        $("cv-go").disabled = false;
+        setStatus("cv-status", "");
+        showErr("cv-error", e.message || "download failed");
+      },
+    });
+  } catch (e) {
+    $("cv-go").disabled = false;
+    setStatus("cv-status", "");
+    showErr("cv-error", e.message);
+  }
+});
+
+function renderCanvasResult(d) {
+  $("cv-go").disabled = false;
+  setStatus("cv-status", "");
+  $("cv-result").hidden = false;
+  $("cv-course-name").textContent = d.detail?.course_name || d.course_name || "Canvas course";
+  const mods = d.detail?.modules ?? d.modules ?? 0;
+  const pages = d.detail?.pages ?? d.pages ?? 0;
+  $("cv-course-stats").textContent = `${mods} module(s), ${pages} page(s)`;
+
+  // Render module list (clickable → loads into Adjust panel)
+  const modList = $("cv-modules");
+  modList.innerHTML = "";
+  const mfiles = d.module_files || d.detail?.module_files || [];
+  for (const m of mfiles) {
+    const li = document.createElement("li");
+    li.style.cursor = "pointer";
+    li.innerHTML = `📄 <strong>${esc(m.filename)}</strong> <span class="hint">${m.pages} page(s)</span>`;
+    li.title = "Click to load into the Adjust panel below";
+    li.addEventListener("click", () => loadCanvasModule(m.filename, d));
+    modList.appendChild(li);
+  }
+
+  // Recommendations
+  const recs = d.recommendations || d.detail?.recommendations || "";
+  $("cv-recommendations").innerHTML = recs ? `<p>${recs}</p>` : "<em class='hint'>No recommendations.</em>";
+}
+
+function loadCanvasModule(filename, cvResult) {
+  const md = (cvResult.module_markdowns || cvResult.detail?.module_markdowns || {})[filename];
+  if (!md) { showErr("aj-error", "Module markdown not found for " + filename); return; }
+  state.md = { name: filename, text: md };
+  $("aj-error").hidden = true;
+  $("aj-result").hidden = true;
+  updateAjFileinfo();
+  loadAjPages();
+  // Switch to the adjust tab if not already there
+  document.querySelector('.tab[data-panel="adjust"]')?.click();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
 /* ────────────────────────── boot ────────────────────────── */
 
 loadUser();

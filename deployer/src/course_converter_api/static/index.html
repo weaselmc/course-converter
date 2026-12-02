@@ -177,6 +177,32 @@
 
   <!-- ══════════════ ADJUST EXISTING ══════════════ -->
   <section class="panel" id="panel-adjust">
+    <!-- Canvas course download -->
+    <div class="card" style="margin-bottom:1rem">
+      <h2>📥 Download from Canvas <em class="hint">(by course ID — loads all modules into Adjust)</em></h2>
+      <p class="hint">Enter the Canvas course ID (the number from the course URL,
+      e.g. <code>learn.tafe.wa.edu.au/courses/<strong>2477</strong></code>).
+      The app pulls every module + page via the Canvas API and loads them
+      below so you can refine any page individually.</p>
+      <div class="row" style="margin-bottom:.5rem">
+        <input type="text" id="cv-course-id" class="input" placeholder="Canvas course ID (e.g. 2477)" style="max-width:180px">
+        <input type="text" id="cv-url" class="input grow" value="https://learn.tafe.wa.edu.au" placeholder="Canvas URL">
+        <textarea id="cv-context" rows="1" placeholder="Optional focus for recommendations (e.g. 'improve quiz structure')" style="max-width:320px;resize:none"></textarea>
+        <button class="btn primary" id="cv-go">Download</button>
+      </div>
+      <div class="status" id="cv-status"></div>
+      <div class="error" id="cv-error" hidden></div>
+      <div id="cv-result" hidden>
+        <div class="row wrap" style="margin:.5rem 0">
+          <strong id="cv-course-name"></strong>
+          <span class="hint" id="cv-course-stats"></span>
+        </div>
+        <div id="cv-modules" class="filelist"></div>
+        <h3 class="mini" style="margin-top:.75rem">Recommendations</h3>
+        <div class="md" id="cv-recommendations"></div>
+      </div>
+    </div>
+
     <div class="grid2">
       <div class="card">
         <h2>1 · Choose the generated file &amp; page</h2>

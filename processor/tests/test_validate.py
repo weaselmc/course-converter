@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "processor" / "src"))
 
 from processor.validate import validate_file, validate_package  # noqa: E402
+from processor.cli import _format_validation_failure  # noqa: E402
+from processor.models import ValidationIssue  # noqa: E402
 
 # auto-canvas now lives as a sibling under C:\Source\repos
 AUTOCANVAS = Path(r"C:\Source\repos\auto-canvas")
@@ -136,6 +138,19 @@ def test_media_missing_rejected(tmp_path: Path):
     issues = validate_file(md, "x.md", media)
     media_issues = [i for i in issues if i.rule == "media"]
     assert len(media_issues) == 1 and "missing.png" in media_issues[0].message
+
+
+def test_validation_failure_includes_each_issue():
+    errors = [
+        ValidationIssue("session-1.md", "Quiz", "quiz-points", "POINTS (5) != question count (2)"),
+        ValidationIssue("welcome.md", "Home", "media", "references missing.png"),
+    ]
+
+    message = _format_validation_failure(errors)
+
+    assert "validation failed with 2 error(s)" in message
+    assert "session-1.md/Quiz [quiz-points]: POINTS (5) != question count (2)" in message
+    assert "welcome.md/Home [media]: references missing.png" in message
 
 
 def test_real_welcome_package_discovers_files():
