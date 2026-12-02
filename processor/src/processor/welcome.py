@@ -18,20 +18,23 @@ from pathlib import Path
 
 # Page order + (title, slug, type) for the Welcome module.
 # 'file' is the template file (relative to templates/welcome/).
+# Slugs are prefixed with 'welcome-' so they can never collide with
+# slugs the LLM picks for session pages (the validator enforces global
+# slug uniqueness across all modules in the package).
 WELCOME_PAGES = [
-    {"file": "Home.md", "title": "Welcome", "slug": "home", "type": "OVERVIEW", "order": 1},
+    {"file": "Home.md", "title": "Welcome", "slug": "welcome", "type": "OVERVIEW", "order": 1},
     {"file": "Learning and Assessment Plan (LAP).md", "title": "Learning and Assessment Plan",
-     "slug": "learning-and-assessment-plan", "type": "MODULE", "order": 2},
+     "slug": "welcome-learning-and-assessment-plan", "type": "MODULE", "order": 2},
     {"file": "Assessment Information.md", "title": "Assessment Information",
-     "slug": "assessment-information", "type": "MODULE", "order": 3},
+     "slug": "welcome-assessment-information", "type": "MODULE", "order": 3},
     {"file": "Course Policies.md", "title": "Course Policies",
-     "slug": "course-policies", "type": "MODULE", "order": 4},
+     "slug": "welcome-course-policies", "type": "MODULE", "order": 4},
     {"file": "Lecturer Information.md", "title": "Lecturer Information",
-     "slug": "lecturer-information", "type": "MODULE", "order": 5},
+     "slug": "welcome-lecturer-information", "type": "MODULE", "order": 5},
     {"file": "Student Support.md", "title": "Student Support",
-     "slug": "student-support", "type": "MODULE", "order": 6},
+     "slug": "welcome-student-support", "type": "MODULE", "order": 6},
     {"file": "Learning Support Form.md", "title": "Learning Support Form",
-     "slug": "learning-support-form", "type": "MODULE", "order": 7},
+     "slug": "welcome-learning-support-form", "type": "MODULE", "order": 7},
 ]
 
 
@@ -87,7 +90,7 @@ def build_welcome(
         # --- Dynamic fills (per page) ---
         # Home: fill the unit name + add course links + units.
         # The templates escape brackets as \[...\] (a literal backslash before each bracket).
-        if spec["slug"] == "home":
+        if spec["slug"] == "welcome":
             body = body.replace("\\[Unit / Single Unit Skill Set name\\]", course_title or "this course")
             body = body.replace("[Unit / Single Unit Skill Set name]", course_title or "this course")
             body = body.replace(
@@ -103,13 +106,13 @@ def build_welcome(
                 body = body + inject
 
         # LAP page: link to the uploaded LAP document (slugged to avoid spaces).
-        if spec["slug"] == "learning-and-assessment-plan" and lap_filename:
+        if spec["slug"] == "welcome-learning-and-assessment-plan" and lap_filename:
             lap_link = f"[Download the Learning and Assessment Plan ({lap_filename})](media/LAP.docx)"
             body = body.replace("\\[Add LAP Document Link here\\]", lap_link)
             body = body.replace("[Add LAP Document Link here]", lap_link)
 
         # Lecturer Info: swap the placeholder headshot for the staff photo.
-        if spec["slug"] == "lecturer-information" and staff_photo:
+        if spec["slug"] == "welcome-lecturer-information" and staff_photo:
             body = body.replace(
                 "media/lecturer-headshot-placeholder.png",
                 f"media/{staff_photo}",
