@@ -27,16 +27,24 @@ def ingest(paths: list[str | Path]) -> list[SourceDoc]:
     for i, p in enumerate(paths, 1):
         p = Path(p)
         kind = p.suffix.lower().lstrip(".")
-        if kind not in ("pdf", "docx", "pptx"):
-            raise ValueError(f"unsupported input type: {p.name} (pdf/docx/pptx only)")
+        if kind not in ("pdf", "docx", "pptx", "doc", "ppt", "xls", "xlsx"):
+            raise ValueError(f"unsupported input type: {p.name} (pdf/doc/docx/ppt/pptx/xls/xlsx)")
         doc_id = f"d{i:02d}"
         raw = p.read_bytes()
         if kind == "pdf":
             docs.append(_extract_pdf(doc_id, p.name, raw))
         elif kind == "docx":
             docs.append(_extract_docx(doc_id, p.name, raw))
-        else:
+        elif kind == "pptx":
             docs.append(_extract_pptx(doc_id, p.name, raw))
+        elif kind == "doc":
+            docs.append(_extract_doc(doc_id, p.name, raw))
+        elif kind == "ppt":
+            docs.append(_extract_ppt(doc_id, p.name, raw))
+        elif kind == "xlsx":
+            docs.append(_extract_xlsx(doc_id, p.name, raw))
+        else:  # xls
+            docs.append(_extract_xls(doc_id, p.name, raw))
     return docs
 
 
@@ -44,7 +52,10 @@ def ingest(paths: list[str | Path]) -> list[SourceDoc]:
 
 def _extract_pdf(doc_id: str, name: str, raw: bytes) -> SourceDoc:
     settings.require_di()
-    from azure.ai.documentintelligence import DocumentIntelDocumentClient
+    try:
+        from azure.ai.documentintelligence import DocumentIntelligenceClient as _DIClient
+    except ImportError:  # azure-ai-documentintelligence < 1.0.0 used the old name
+        from azure.ai.documentintelligence import DocumentIntelDocumentClient as _DIClient
     from azure.core.credentials import AzureKeyCredential
 
     credential = (
@@ -52,7 +63,7 @@ def _extract_pdf(doc_id: str, name: str, raw: bytes) -> SourceDoc:
         if settings.di_api_key
         else None  # managed identity fallback (App Service)
     )
-    client = DocumentIntelDocumentClient(
+    client = _DIClient(
         endpoint=settings.di_endpoint,
         credential=credential or _default_credential(),
     )
@@ -291,3 +302,126 @@ def _attach_table(doc: SourceDoc, doc_id: str, slide_n: int, rows) -> None:
             tables=[rows] if rows else [],
         )
     )
+
+
+# ── XLSX: openpyxl ───────────────────────────────────────────────────────
+
+def _extract_xlsx(doc_id: str, name: str, raw: bytes) -> SourceDoc:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    doc = SourceDoc(doc_id=doc_id, filename=name, kind="xlsx", title=name, extraction="openpyxl")
+    n = 0
+    for ws in wb.worksheets:
+        n += 1
+        rows: list[list[str]] = []
+        for row in ws.iter_rows(values_only=True):
+            if any(c is not None and str(c).strip() for c in row):
+                rows.append([str(c) if c is not None else "" for c in row])
+        if rows:
+            doc.sections.append(
+                Section(id=f"{doc_id}#s-{n:03d}", doc_id=doc_id, level=1,
+                        heading=ws.title, text="", tables=[rows])
+            )
+    doc.pages = n
+    return doc
+
+
+# ── XLS: xlrd ────────────────────────────────────────────────────────────
+
+def _extract_xls(doc_id: str, name: str, raw: bytes) -> SourceDoc:
+    import xlrd
+
+    wb = xlrd.open_workbook(file_contents=raw)
+    doc = SourceDoc(doc_id=doc_id, filename=name, kind="xls", title=name, extraction="xlrd")
+    n = 0
+    for ws in wb.sheets():
+        n += 1
+        rows: list[list[str]] = []
+        for r in range(ws.nrows):
+            row = [ws.cell_value(r, c) for c in range(ws.ncols)]
+            if any(str(v).strip() for v in row):
+                rows.append([str(v) if v else "" for v in row])
+        if rows:
+            doc.sections.append(
+                Section(id=f"{doc_id}#s-{n:03d}", doc_id=doc_id, level=1,
+                        heading=ws.name, text="", tables=[rows])
+            )
+    doc.pages = n
+    return doc
+
+
+# ── DOC / PPT: legacy OLE (best-effort text) ─────────────────────────────
+
+def _readable_text(data: bytes) -> str:
+    """Best-effort: pick the decoding that yields the most printable text."""
+    best = ""
+    for enc in ("utf-16-le", "utf-8", "latin-1"):
+        try:
+            t = data.decode(enc, errors="ignore")
+        except Exception:
+            continue
+        t = "".join(c for c in t if c.isprintable() or c in "\n\r\t")
+        t = re.sub(r"[ \t]+", " ", t)
+        t = re.sub(r"\n{3,}", "\n\n", t).strip()
+        if len(t) > len(best):
+            best = t
+    return best
+
+
+def _extract_doc(doc_id: str, name: str, raw: bytes) -> SourceDoc:
+    import olefile
+
+    doc = SourceDoc(doc_id=doc_id, filename=name, kind="doc", title=name, extraction="olefile(best-effort)")
+    if not olefile.isOleFile(io.BytesIO(raw)):
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1,
+                                    heading=name, text="(not a valid OLE/Word 97 file — re-save as .docx for reliable extraction)"))
+        doc.pages = 1
+        return doc
+    ole = olefile.OleFileIO(io.BytesIO(raw))
+    text = ""
+    try:
+        for stream in ("WordDocument", "1Table", "0Table"):
+            if ole.exists(stream):
+                candidate = _readable_text(ole.openstream(stream).read())
+                if len(candidate) > len(text):
+                    text = candidate
+    finally:
+        ole.close()
+    if text:
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1, heading=name, text=text))
+    else:
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1,
+                                    heading=name, text="(no readable text extracted — re-save as .docx for reliable extraction)"))
+    doc.pages = 1
+    return doc
+
+
+def _extract_ppt(doc_id: str, name: str, raw: bytes) -> SourceDoc:
+    import olefile
+
+    doc = SourceDoc(doc_id=doc_id, filename=name, kind="ppt", title=name, extraction="olefile(best-effort)")
+    if not olefile.isOleFile(io.BytesIO(raw)):
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1,
+                                    heading=name, text="(not a valid OLE/PowerPoint 97 file — re-save as .pptx for reliable extraction)"))
+        doc.pages = 1
+        return doc
+    ole = olefile.OleFileIO(io.BytesIO(raw))
+    text = ""
+    try:
+        for stream in ole.listdir():
+            # PowerPoint stores slide text in "PowerPoint Document" + current-user-data streams
+            sname = "/".join(stream)
+            if sname.lower() in ("powerpoint document", "current user data"):
+                candidate = _readable_text(ole.openstream(stream).read())
+                if len(candidate) > len(text):
+                    text = candidate
+    finally:
+        ole.close()
+    if text:
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1, heading=name, text=text))
+    else:
+        doc.sections.append(Section(id=f"{doc_id}#s-001", doc_id=doc_id, level=1,
+                                    heading=name, text="(no readable text extracted — re-save as .pptx for reliable extraction)"))
+    doc.pages = 1
+    return doc

@@ -322,10 +322,65 @@ function renderFiles(el, files, onRemove) {
   });
 }
 
-wireDropzone("nz-dropzone", "nz-input", (files) => {
-  for (const f of files) state.files.push({ name: f.name, file: f });
+/* ── folder support (new course) ── */
+function readEntry(entry, path) {
+  return new Promise((resolve) => {
+    const files = [];
+    if (entry.isFile) {
+      entry.file((f) => { files.push(f); resolve(files); }, () => resolve(files));
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const readAll = () => {
+        reader.readEntries((entries) => {
+          if (!entries.length) { resolve(files); return; }
+          Promise.all(entries.map((e) => readEntry(e, path + entry.name + "/")))
+            .then((sub) => { files.push(...sub); readAll(); });
+        }, () => resolve(files));
+      };
+      readAll();
+    } else {
+      resolve(files);
+    }
+  });
+}
+async function filesFromDrop(e) {
+  const dt = e.dataTransfer;
+  if (dt && dt.items && dt.items.length) {
+    const out = [];
+    for (const item of dt.items) {
+      try {
+        const entry = item.webkitGetAsEntry && item.webkitGetAsEntry();
+        if (entry) out.push(...(await readEntry(entry, "")));
+        else { const f = item.getAsFile && item.getAsFile(); if (f) out.push(f); }
+      } catch { /* ignore */ }
+    }
+    if (out.length) return out;
+  }
+  return dt && dt.files ? [...dt.files] : [];
+}
+function addNewFiles(files) {
+  const seen = new Set(state.files.map((f) => f.name.toLowerCase()));
+  for (const f of files) {
+    if (!f || !f.name) continue;
+    const key = f.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    state.files.push({ name: f.name, file: f });
+  }
   renderFiles($("nz-files"), state.files, (i) => { state.files.splice(i, 1); renderFiles($("nz-files"), state.files); });
-});
+}
+(function wireNewCourseDz() {
+  const dz = $("nz-dropzone"), input = $("nz-input"), folderInput = $("nz-folder");
+  dz.addEventListener("click", () => input.click());
+  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+  ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", async (e) => { e.preventDefault(); const files = await filesFromDrop(e); if (files.length) addNewFiles(files); });
+  input.addEventListener("change", () => { if (input.files.length) addNewFiles([...input.files]); input.value = ""; });
+  if (folderInput) folderInput.addEventListener("change", () => { if (folderInput.files.length) addNewFiles([...folderInput.files]); folderInput.value = ""; });
+  const btn = $("nz-choose-folder");
+  if (btn) btn.addEventListener("click", (e) => { e.preventDefault(); folderInput && folderInput.click(); });
+})();
 
 wireDropzone("aj-dropzone", "aj-input", (files) => {
   const f = files.find((x) => x.name.toLowerCase().endsWith(".md")) || files[0];

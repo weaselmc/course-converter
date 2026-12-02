@@ -22,14 +22,15 @@ from .models import PipelineReport, SourceDoc
 
 
 def _extract_inputs(path: str | Path) -> list[SourceDoc]:
-    """PDF/DOCX/PPTX files, or a ZIP of them."""
+    """PDF/DOC/DOCX/PPT/PPTX/XLS/XLSX files, or a ZIP of them."""
     from .extract import ingest
 
+    ALLOWED = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx")
     p = Path(path)
     if p.is_dir():
         files = sorted(
             f for f in p.iterdir()
-            if f.suffix.lower() in (".pdf", ".docx", ".pptx")
+            if f.suffix.lower() in ALLOWED
         )
     elif p.suffix.lower() == ".zip":
         import zipfile
@@ -37,15 +38,18 @@ def _extract_inputs(path: str | Path) -> list[SourceDoc]:
         tmp = p.parent / f".extract-{p.stem}"
         tmp.mkdir(exist_ok=True)
         with zipfile.ZipFile(p) as z:
-            names = [n for n in z.namelist() if n.lower().endswith((".pdf", ".docx", ".pptx"))]
+            names = [n for n in z.namelist() if n.lower().endswith(ALLOWED)]
             if not names:
-                raise ValueError("no pdf/docx/pptx files inside the ZIP")
+                raise ValueError("no supported files inside the ZIP (pdf/doc/docx/ppt/pptx/xls/xlsx)")
             z.extractall(tmp)
-            files = sorted(tmp.glob("**/*.[pP][dD][fF]") + tmp.glob("**/*.docx") + tmp.glob("**/*.pptx"))
+            files = sorted({
+                *tmp.glob("**/*.pdf"), *tmp.glob("**/*.doc"), *tmp.glob("**/*.docx"),
+                *tmp.glob("**/*.ppt"), *tmp.glob("**/*.pptx"), *tmp.glob("**/*.xls"), *tmp.glob("**/*.xlsx"),
+            })
     else:
         files = [p]
     if not files:
-        raise ValueError("no input documents found (pdf/docx/pptx)")
+        raise ValueError("no input documents found (pdf/doc/docx/ppt/pptx/xls/xlsx)")
     return ingest([str(f) for f in files])
 
 

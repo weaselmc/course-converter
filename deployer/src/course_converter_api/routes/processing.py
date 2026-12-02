@@ -32,7 +32,7 @@ from ..security import assert_within, new_job_id, sanitize_filename
 
 router = APIRouter(prefix="/api/v1/process", tags=["process"])
 
-ALLOWED_EXT = (".pdf", ".docx", ".pptx", ".zip")
+ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip")
 
 
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
@@ -57,10 +57,10 @@ async def process(
                 422,
                 f"'{name}' is a Markdown OUTPUT file — to adjust an existing "
                 "generated page, use the 'Adjust existing' panel (/api/v1/refine). "
-                "Source material here must be pdf/docx/pptx (or a ZIP of them).",
+                f"Source material here must be pdf/doc/docx/ppt/pptx/xls/xlsx (or a ZIP of them).",
             )
         if f".{ext}" not in ALLOWED_EXT:
-            raise HTTPException(422, f"unsupported file type '.{ext}' ({name}) — use pdf/docx/pptx or zip")
+            raise HTTPException(422, f"unsupported file type '.{ext}' ({name}) — use pdf/doc/docx/ppt/pptx/xls/xlsx or zip")
         total += len(data)
         files.append((name, data))
 
@@ -135,7 +135,10 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, user: str)
         job.package_name = "course-package.zip"
         job.status = "succeeded"
     except BaseException as exc:  # noqa: BLE001 — incl. SystemExit: never strand a job
+        import traceback
         job.log(f"ERROR: {type(exc).__name__}: {exc}")
+        for line in traceback.format_exc().splitlines():
+            job.log(line)
         job.status = "failed"
     finally:
         audit.record(
