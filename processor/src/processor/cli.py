@@ -18,7 +18,15 @@ from pathlib import Path
 
 from . import __version__
 from .config import settings
-from .models import PipelineReport, SourceDoc
+from .models import PipelineReport, SourceDoc, ValidationIssue
+
+
+def _format_validation_failure(errors: list[ValidationIssue]) -> str:
+    details = "\n".join(
+        f"  {issue.file}/{issue.page} [{issue.rule}]: {issue.message}"
+        for issue in errors
+    )
+    return f"validation failed with {len(errors)} error(s) — no package emitted:\n{details}"
 
 
 def _extract_inputs(path: str | Path) -> list[SourceDoc]:
@@ -315,6 +323,25 @@ def run_pipeline(
                 (media_dir / mf.name).write_bytes(mf.read_bytes())
                 seen.add(mf.name)
 
+    # The Welcome Lecturer Info page may reference the uploaded staff photo.
+    # Copy it into the workdir media so the reference resolves + validates.
+    if staff_photo:
+        _photo_src = None
+        for c in Path(input_path).iterdir():
+            if c.is_file() and c.name == staff_photo:
+                _photo_src = c
+                break
+        if _photo_src is None:
+            for c in Path(input_path).rglob("*"):
+                if c.is_file() and c.name == staff_photo:
+                    _photo_src = c
+                    break
+        if _photo_src is not None and staff_photo not in seen:
+            (media_dir / staff_photo).write_bytes(_photo_src.read_bytes())
+            seen.add(staff_photo)
+        elif _photo_src is None:
+            print(f"[photo] WARNING: staff photo '{staff_photo}' not found in {input_path}", file=sys.stderr)
+
     # The LAP page links to the uploaded LAP as a document — copy it into media/
     # under the slug 'LAP.docx' (no spaces) so the link resolves + validates.
     if lap is not None:
@@ -340,7 +367,7 @@ def run_pipeline(
     for i in issues:
         print(f"      [{i.severity}] {i.file}/{i.page} {i.rule}: {i.message}", file=sys.stderr)
     if errors:
-        raise ValueError(f"validation failed with {len(errors)} error(s) — see above; no package emitted")
+        raise ValueError(_format_validation_failure(errors))
 
     import shutil
 
@@ -378,6 +405,19 @@ def run_pipeline(
         if _lap_src is not None:
             # Save under a slug (no spaces) so the welcome.md media link resolves.
             extra_media["LAP.docx"] = _lap_src.read_bytes()
+    if staff_photo and staff_photo not in extra_media:
+        _sp_src = None
+        for c in Path(input_path).iterdir():
+            if c.is_file() and c.name == staff_photo:
+                _sp_src = c
+                break
+        if _sp_src is None:
+            for c in Path(input_path).rglob("*"):
+                if c.is_file() and c.name == staff_photo:
+                    _sp_src = c
+                    break
+        if _sp_src is not None:
+            extra_media[staff_photo] = _sp_src.read_bytes()
 
     out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict(),
                         extra_files=extra_files, extra_media=extra_media)
