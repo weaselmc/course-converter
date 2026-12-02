@@ -83,13 +83,13 @@ async def process(
     job.status = "running"
     threading.Thread(
         target=_run_process,
-        args=(job, files, course_hint or "", identity.upn),
+        args=(job, files, course_hint or "", course_urls or "", identity.upn),
         daemon=True,
     ).start()
     return {"job_id": job.id, "status": job.status}
 
 
-def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, user: str) -> None:
+def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, urls: str, user: str) -> None:
     import shutil
     import tempfile
     import zipfile
@@ -128,7 +128,7 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, user: str)
         out = Path("jobs") / job.id / "package.zip"
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        report = run_pipeline(str(tmp), str(out), course_hint=hint, course_urls=course_urls or "")
+        report = run_pipeline(str(tmp), str(out), course_hint=hint, course_urls=urls)
         job.detail["course"] = report.course
         job.detail["files"] = report.files
         job.detail["issues"] = [asdict(i) for i in report.issues if i.severity == "error"]
