@@ -246,11 +246,18 @@ def run_pipeline(
         if env:
             cands.append(_P(env))
         cands.append(_P.cwd() / "templates" / "welcome")
-        for i in range(0, 6):
-            cands.append(_P(__file__).resolve().parents[i] / "templates" / "welcome")
+        try:
+            parents = _P(__file__).resolve().parents
+        except Exception:
+            parents = []
+        for i in range(min(6, len(parents))):
+            cands.append(parents[i] / "templates" / "welcome")
         for c in cands:
-            if c.exists() and (c / "Home.md").exists():
-                return c
+            try:
+                if c.exists() and (c / "Home.md").exists():
+                    return c
+            except Exception:
+                continue
         return None
     _tpl = _find_template_dir()
     # Staff photo: prefer the explicitly-picked one (dedicated slot); otherwise
