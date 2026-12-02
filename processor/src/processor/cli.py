@@ -53,26 +53,60 @@ def _extract_inputs(path: str | Path) -> list[SourceDoc]:
     return ingest([str(f) for f in files])
 
 
-def _fetch_url_content(urls: list[str], max_chars: int = 12000) -> str:
-    """Fetch each URL and extract readable text. Returns a combined digest."""
-    import re as _re
+def _fetch_lab_reference(urls: list[str]) -> str:
+    """Safely derive a clean lab reference list from GitHub repo URLs only.
+
+    Deliberately does NOT fetch/dump arbitrary web content (that is an
+    untrusted-injection surface). For a github.com repo URL we call the
+    GitHub API (structured JSON) and return just the lab filenames as a
+    bounded reference list. Non-GitHub URLs are left as plain links.
+    """
+    import json
+    import re
     import urllib.request
 
-    parts: list[str] = []
-    for url in urls[:6]:  # cap at 6 URLs to keep the prompt manageable
+    def gh_api(path: str):
+        req = urllib.request.Request(
+            "https://api.github.com" + path,
+            headers={"User-Agent": "course-converter", "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8", "replace"))
+
+    lab_lists: dict[str, list[str]] = {}
+    for url in urls[:6]:
+        u = url.rstrip("/").rstrip(".")
+        # github.com/{owner}/{repo} with an optional /tree|/blob/{branch}/{path}
+        m = re.match(
+            r"https?://github\.com/([^/]+)/([^/#?]+)"
+            r"(?:/(?:tree|blob)/[^/]+/(.+))?"      # /tree/<branch>/<path>
+            r"(?:/(.+))?$",                          # or a bare /<path>
+            u,
+        )
+        if not m:
+            continue
+        owner, repo = m.group(1), m.group(2)
+        sub = (m.group(3) or m.group(4) or "").strip("/")
+        # find the labs folder under the given sub-path (or default)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (course-converter)"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read(200_000).decode("utf-8", "replace")
-            # Strip HTML tags (crude but effective)
-            text = _re.sub(r"<script[^>]*>.*?</script>", "", raw, flags=_re.DOTALL)
-            text = _re.sub(r"<style[^>]*>.*?</style>", "", text, flags=_re.DOTALL)
-            text = _re.sub(r"<[^>]+>", " ", text)
-            text = _re.sub(r"\s+", " ", text).strip()
-            if text:
-                parts.append(f"### From: {url}\n{text[:max_chars // max(len(urls[:6]), 1)]}")
-        except Exception as exc:
-            parts.append(f"### From: {url}\n[fetch failed: {exc}]")
+            entries = gh_api(f"/repos/{owner}/{repo}/contents/{sub or ''}")
+            names = [e["name"] for e in entries if e.get("name", "").lower().endswith(".md")]
+            if not names:  # not a folder of .md — try one level up / the Labs dir
+                lab_dir = sub + "/Labs" if not sub.lower().endswith("labs") else sub
+                try:
+                    entries = gh_api(f"/repos/{owner}/{repo}/contents/{lab_dir}")
+                    names = [e["name"] for e in entries if e.get("name", "").lower().endswith(".md")]
+                except Exception:
+                    names = []
+            if names:
+                lab_lists[url] = sorted(names)
+        except Exception:
+            continue
+    if not lab_lists:
+        return ""
+    parts = []
+    for url, names in lab_lists.items():
+        parts.append(f"Repo {url} — {len(names)} lab instruction files:\n" + "\n".join(f"- {n}" for n in names))
     return "\n\n".join(parts)
 
 
@@ -88,26 +122,30 @@ def run_pipeline(
     if course_context and not course_hint:
         course_hint = course_context
 
-    # Extract URLs from the context (free text + URLs)
+    # Split the operator context into (notes, urls). Notes = free text with the
+    # URLs stripped out (so it's pure prose); urls = the further-reading links.
     import re
-    context_urls: list[str] = []
-    if course_hint:
-        context_urls = re.findall(r"https?://[^\s)\]\"']+", course_hint)
-    # Also include explicit course_urls if provided
+    raw_context = (course_hint or "").strip()
+    context_urls: list[str] = re.findall(r"https?://[^\s)\"']+", raw_context)
+    # Also include explicit course_urls if provided (legacy param)
     if isinstance(course_urls, str):
-        for u in re.findall(r"https?://[^\s)\]\"']+", course_urls):
+        for u in re.findall(r"https?://[^\s)\"']+", course_urls):
             if u not in context_urls:
                 context_urls.append(u)
     elif isinstance(course_urls, list):
         for u in course_urls:
             if u not in context_urls:
                 context_urls.append(u)
+    # Notes = context with the URL tokens removed (bounded untrusted data)
+    operator_notes = re.sub(r"https?://[^\s)\"']+", "", raw_context)
+    operator_notes = re.sub(r"\s{2,}", " ", operator_notes).strip()
 
-    # Fetch URL content for the prompt
-    url_content = ""
+    # Safe lab reference (GitHub repo URLs only — clean filenames, no HTML)
+    lab_reference = ""
     if context_urls:
-        url_content = _fetch_url_content(context_urls)
-        print(f"[url] fetched {len(context_urls)} URL(s) → {len(url_content)} chars of context", file=sys.stderr)
+        lab_reference = _fetch_lab_reference(context_urls)
+        if lab_reference:
+            print(f"[lab-ref] derived {len(lab_reference)} chars of clean lab reference", file=sys.stderr)
 
     started = datetime.now(timezone.utc).isoformat()
     docs = _extract_inputs(input_path)
@@ -115,10 +153,22 @@ def run_pipeline(
     for d in docs:
         print(f"      {d.filename}: {len(d.sections)} sections, {len(d.images)} images ({d.extraction})", file=sys.stderr)
 
+    # LAP is the authoritative overarching source and must be present.
+    from .convert import detect_lap
+    lap = detect_lap(docs)
+    if lap is None:
+        raise ValueError(
+            "No Learning & Assessment Plan (LAP) found in the document set. "
+            "A LAP is required to provide the overarching course information "
+            "(course title, units, delivery period, assessment schedule). "
+            "Add the LAP file (e.g. 'Learning and Assessment Plan (F122A14).docx') to the upload and retry."
+        )
+    print(f"[lap] authoritative source: {lap.filename}", file=sys.stderr)
+
     if dry_plan:
         from .convert import plan_course
 
-        plan = plan_course(docs, course_hint)
+        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
         print(f"[2/5] DRY PLAN (no conversion) — {len(plan.sessions)} session(s):", file=sys.stderr)
         for s in plan.sessions:
             print(f"      {s.file}: {s.title} (pos {s.position}) — {len(s.pages)} pages", file=sys.stderr)
@@ -138,7 +188,7 @@ def run_pipeline(
     from .config import settings as st
 
     print("[2/5] planning course ...", file=sys.stderr)
-    plan = plan_course(docs, course_hint)
+    plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
     for w in plan.warnings:
         print(f"      warning: {w}", file=sys.stderr)
 
@@ -150,7 +200,9 @@ def run_pipeline(
     for s in plan.sessions:
         blocks = []
         for p in s.pages:
-            md, n = convert_page(plan, s, p, docs, media_manifest, course_urls=course_urls, url_content=url_content)
+            md, n = convert_page(plan, s, p, docs, media_manifest,
+                                operator_notes=operator_notes, context_urls=context_urls,
+                                lab_reference=lab_reference, lap_filename=lap.filename)
             retries += n
             blocks.append(md)
             print(f"      {s.file} #{p.order} [{p.type}] {p.title}  (retries: {n})", file=sys.stderr)

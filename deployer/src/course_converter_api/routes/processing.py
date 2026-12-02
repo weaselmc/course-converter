@@ -32,7 +32,8 @@ from ..security import assert_within, new_job_id, sanitize_filename
 
 router = APIRouter(prefix="/api/v1/process", tags=["process"])
 
-ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip")
+ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip",
+               ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp")
 
 
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
@@ -62,7 +63,7 @@ async def process(
                 f"Source material here must be pdf/doc/docx/ppt/pptx/xls/xlsx (or a ZIP of them).",
             )
         if f".{ext}" not in ALLOWED_EXT:
-            raise HTTPException(422, f"unsupported file type '.{ext}' ({name}) — use pdf/doc/docx/ppt/pptx/xls/xlsx or zip")
+            raise HTTPException(422, f"unsupported file type '.{ext}' ({name}) — use pdf/doc/docx/ppt/pptx/xls/xlsx/jpg/png/bmp or zip")
         total += len(data)
         files.append((name, data))
 
@@ -138,7 +139,7 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
         out = Path("jobs") / job.id / "package.zip"
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        report = run_pipeline(str(tmp), str(out), course_hint=context)
+        report = run_pipeline(str(tmp), str(out), course_context=context)
         job.detail["course"] = report.course
         job.detail["files"] = report.files
         job.detail["issues"] = [asdict(i) for i in report.issues if i.severity == "error"]

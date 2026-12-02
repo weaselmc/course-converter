@@ -322,60 +322,115 @@ function renderFiles(el, files, onRemove) {
   });
 }
 
-/* ── folder support (new course) ── */
-function readEntry(entry, path) {
+/* ── folder support (new course) ───────────────────────────────────────── */
+/* Robust recursive directory reader. Adds a timeout so a flaky readEntries
+   can never hang the drop, and resolves with whatever was collected so far. */
+function readEntry(entry, path, timeoutMs = 8000) {
   return new Promise((resolve) => {
     const files = [];
-    if (entry.isFile) {
-      entry.file((f) => { files.push(f); resolve(files); }, () => resolve(files));
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      const readAll = () => {
-        reader.readEntries((entries) => {
-          if (!entries.length) { resolve(files); return; }
-          Promise.all(entries.map((e) => readEntry(e, path + entry.name + "/")))
-            .then((sub) => { files.push(...sub); readAll(); });
-        }, () => resolve(files));
-      };
-      readAll();
-    } else {
-      resolve(files);
+    let done = false;
+    const finish = (list) => { if (!done) { done = true; resolve(list); } };
+    const timer = setTimeout(() => finish(files), timeoutMs);
+    try {
+      if (entry.isFile) {
+        entry.file((f) => { f.fullPath = path + entry.name; files.push(f); clearTimeout(timer); finish(files); },
+                   () => { clearTimeout(timer); finish(files); });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const readAll = () => {
+          reader.readEntries((entries) => {
+            if (!entries.length) { clearTimeout(timer); finish(files); return; }
+            Promise.all(entries.map((e) => readEntry(e, path + entry.name + "/", timeoutMs)))
+              .then((subs) => {
+                for (const s of subs) files.push(...s);
+                readAll();
+              }, () => { clearTimeout(timer); finish(files); });
+          }, () => { clearTimeout(timer); finish(files); });
+        };
+        readAll();
+      } else {
+        clearTimeout(timer); finish(files);
+      }
+    } catch (err) {
+      clearTimeout(timer); finish(files);
     }
   });
 }
+
 async function filesFromDrop(e) {
   const dt = e.dataTransfer;
+  const out = [];
+  // 1) Preferred: per-item entry (works for folders + files) via webkitGetAsEntry.
   if (dt && dt.items && dt.items.length) {
-    const out = [];
     for (const item of dt.items) {
       try {
         const entry = item.webkitGetAsEntry && item.webkitGetAsEntry();
-        if (entry) out.push(...(await readEntry(entry, "")));
-        else { const f = item.getAsFile && item.getAsFile(); if (f) out.push(f); }
-      } catch { /* ignore */ }
+        if (entry) {
+          const res = await readEntry(entry, "");
+          for (const f of res) out.push(f);
+        } else if (item.getAsFile) {
+          const f = item.getAsFile();
+          if (f) out.push(f);
+        }
+      } catch (err) {
+        console.warn("[course-converter] drop entry failed:", err);
+      }
     }
     if (out.length) return out;
   }
-  return dt && dt.files ? [...dt.files] : [];
+  // 2) Fallback: the flattened file list (top-level at minimum).
+  if (dt && dt.files && dt.files.length) {
+    for (const f of dt.files) out.push(f);
+  }
+  return out;
 }
+
 function addNewFiles(files) {
+  const before = state.files.length;
   const seen = new Set(state.files.map((f) => f.name.toLowerCase()));
   for (const f of files) {
     if (!f || !f.name) continue;
     const key = f.name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    state.files.push({ name: f.name, file: f });
+    state.files.push({ name: f.fullPath || f.name, file: f });
   }
+  const added = state.files.length - before;
   renderFiles($("nz-files"), state.files, (i) => { state.files.splice(i, 1); renderFiles($("nz-files"), state.files); });
+  const st = $("nz-status");
+  if (st) {
+    st.textContent = added > 0 ? `${added} file(s) added (${state.files.length} total)` : "no new files detected in that drop";
+    st.style.color = added > 0 ? "" : "var(--danger, #c0392b)";
+  }
+  if (added === 0) {
+    console.warn("[course-converter] folder drop produced no files — browser may be blocking directory entry reads");
+  }
 }
+
+/* Global drag prevention: stop the browser from navigating to / opening a
+   dropped folder anywhere on the page (a common gotcha that makes folder
+   drops look like they "did nothing"). */
+["dragenter", "dragover"].forEach((ev) => {
+  window.addEventListener(ev, (e) => { e.preventDefault(); }, { passive: false });
+});
+window.addEventListener("drop", (e) => { e.preventDefault(); }, { passive: false });
+
 (function wireNewCourseDz() {
   const dz = $("nz-dropzone"), input = $("nz-input"), folderInput = $("nz-folder");
-  dz.addEventListener("click", () => input.click());
+  dz.addEventListener("click", (e) => {
+    // Don't open the picker when a drag just dropped here.
+    if (dz.classList.contains("over")) { dz.classList.remove("over"); return; }
+    input.click();
+  });
   dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
   ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("over"); }));
-  ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("over"); }));
-  dz.addEventListener("drop", async (e) => { e.preventDefault(); const files = await filesFromDrop(e); if (files.length) addNewFiles(files); });
+  dz.addEventListener("dragleave", (e) => { e.preventDefault(); dz.classList.remove("over"); });
+  dz.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    dz.classList.remove("over");
+    const files = await filesFromDrop(e);
+    if (files.length) addNewFiles(files);
+  });
   input.addEventListener("change", () => { if (input.files.length) addNewFiles([...input.files]); input.value = ""; });
   if (folderInput) folderInput.addEventListener("change", () => { if (folderInput.files.length) addNewFiles([...folderInput.files]); folderInput.value = ""; });
   const btn = $("nz-choose-folder");

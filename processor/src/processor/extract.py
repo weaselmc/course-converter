@@ -27,11 +27,14 @@ def ingest(paths: list[str | Path]) -> list[SourceDoc]:
     for i, p in enumerate(paths, 1):
         p = Path(p)
         kind = p.suffix.lower().lstrip(".")
-        if kind not in ("pdf", "docx", "pptx", "doc", "ppt", "xls", "xlsx"):
-            raise ValueError(f"unsupported input type: {p.name} (pdf/doc/docx/ppt/pptx/xls/xlsx)")
+        if kind not in ("pdf", "docx", "pptx", "doc", "ppt", "xls", "xlsx",
+                        "jpg", "jpeg", "png", "bmp", "gif", "webp"):
+            raise ValueError(f"unsupported input type: {p.name} (pdf/doc/docx/ppt/pptx/xls/xlsx/jpg/png/bmp)")
         doc_id = f"d{i:02d}"
         raw = p.read_bytes()
-        if kind == "pdf":
+        if kind in ("jpg", "jpeg", "png", "bmp", "gif", "webp"):
+            docs.append(_extract_image(doc_id, p.name, raw, kind))
+        elif kind == "pdf":
             docs.append(_extract_pdf(doc_id, p.name, raw))
         elif kind == "docx":
             docs.append(_extract_docx(doc_id, p.name, raw))
@@ -367,6 +370,25 @@ def _readable_text(data: bytes) -> str:
         if len(t) > len(best):
             best = t
     return best
+
+
+def _extract_image(doc_id: str, name: str, raw: bytes, kind: str) -> SourceDoc:
+    """Image file → media-only SourceDoc (no text sections, just the image blob)."""
+    ct_map = {
+        "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+        "bmp": "image/bmp", "gif": "image/gif", "webp": "image/webp",
+    }
+    suffix = f".{kind}"
+    doc = SourceDoc(doc_id=doc_id, filename=name, kind="image", title=name,
+                    extraction="image", pages=0)
+    doc.images = [ImageRef(
+        doc_id=doc_id,
+        original_name=name,
+        suggested_name=name,  # keep the original filename so it's predictable
+        blob=raw,
+        content_type=ct_map.get(kind, "image/jpeg"),
+    )]
+    return doc
 
 
 def _extract_doc(doc_id: str, name: str, raw: bytes) -> SourceDoc:
