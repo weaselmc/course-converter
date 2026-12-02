@@ -136,6 +136,36 @@ input.input:focus, select.input:focus, textarea:focus {
 .filelist .fsize { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .fileinfo { margin-top: 10px; font-size: 13px; color: var(--muted); }
 
+/* ── dedicated slots (LAP + lecturer photo) ── */
+.slots2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+@media (max-width: 640px) { .slots2 { grid-template-columns: 1fr; } }
+.slots2 .field { margin-top: 0; }
+.slots2 .field > span { font-size: 13px; font-weight: 600; margin-bottom: 6px; display: block; }
+.slots2 em.req { color: var(--warn, #b7791f); font-weight: 600; }
+.slotrow { display: flex; gap: 6px; align-items: center; }
+.slotinput {
+  flex: 1; min-width: 0; font-size: 13px; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 7px; background: #fff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.slotstatus { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.slotstatus.set { color: var(--ok, #2f855a); }
+
+/* ── re-run / compare diff ── */
+.diff {
+  margin-top: 10px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px; line-height: 1.5; border: 1px solid var(--line); border-radius: 8px;
+  overflow: auto; max-height: 480px; background: #fafbfc;
+}
+.diff .dfile { padding: 6px 10px; background: #eef2f7; font-weight: 700; position: sticky; top: 0; }
+.diff .dfile .stat { font-weight: 400; color: var(--muted); margin-left: 8px; }
+.diff pre { margin: 0; padding: 6px 10px; white-space: pre; }
+.diff .add { background: #e6ffec; color: #1a7f37; }
+.diff .del { background: #ffebe9; color: #cf222e; }
+.diff .hunk { background: #f1f8ff; color: #0969da; }
+.diff .ctx { color: #57606a; }
+.diff .unchanged { padding: 6px 10px; color: var(--muted); font-style: italic; }
+
 /* ── job / logs ── */
 .jobpill {
   display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 700;

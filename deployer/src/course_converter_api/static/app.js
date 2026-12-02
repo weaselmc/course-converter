@@ -8,8 +8,11 @@ const $ = (id) => document.getElementById(id);
 const state = {
   user: null,
   files: [],      // new-course uploads: {name, file}
+  lapFile: null,  // dedicated LAP slot: File
+  photoFile: null,// dedicated lecturer photo slot: File
   srcFiles: [],   // refine source docs
   lastPkg: null,  // {jobId, course, files: [names]}
+  prevJobId: null, // previous job (for re-run + compare)
   pkgBytes: null,
   md: null,       // {name, text}
 };
@@ -437,6 +440,36 @@ window.addEventListener("drop", (e) => { e.preventDefault(); }, { passive: false
   if (btn) btn.addEventListener("click", (e) => { e.preventDefault(); folderInput && folderInput.click(); });
 })();
 
+/* ── dedicated slots: LAP + lecturer photo ── */
+(function wireSlots() {
+  const lapInput = $("nz-lap"), lapStatus = $("nz-lap-status");
+  const photoInput = $("nz-photo"), photoStatus = $("nz-photo-status");
+  const LAP_DEFAULT = "Not set — pick the LAP so it's guaranteed in the package";
+  const PHOTO_DEFAULT = "Not set — template placeholder will be used";
+
+  if (lapInput) lapInput.addEventListener("change", () => {
+    const f = lapInput.files[0];
+    state.lapFile = f || null;
+    if (f) { lapStatus.textContent = f.name + "  (" + fmtBytes(f.size) + ")"; lapStatus.classList.add("set"); }
+    else { lapStatus.textContent = LAP_DEFAULT; lapStatus.classList.remove("set"); }
+  });
+  if (lapStatus && $("nz-lap-clear")) $("nz-lap-clear").addEventListener("click", () => {
+    lapInput.value = ""; state.lapFile = null;
+    lapStatus.textContent = LAP_DEFAULT; lapStatus.classList.remove("set");
+  });
+
+  if (photoInput) photoInput.addEventListener("change", () => {
+    const f = photoInput.files[0];
+    state.photoFile = f || null;
+    if (f) { photoStatus.textContent = f.name + "  (" + fmtBytes(f.size) + ")"; photoStatus.classList.add("set"); }
+    else { photoStatus.textContent = PHOTO_DEFAULT; photoStatus.classList.remove("set"); }
+  });
+  if (photoStatus && $("nz-photo-clear")) $("nz-photo-clear").addEventListener("click", () => {
+    photoInput.value = ""; state.photoFile = null;
+    photoStatus.textContent = PHOTO_DEFAULT; photoStatus.classList.remove("set");
+  });
+})();
+
 wireDropzone("aj-dropzone", "aj-input", (files) => {
   const f = files.find((x) => x.name.toLowerCase().endsWith(".md")) || files[0];
   if (!f) return;
@@ -462,9 +495,12 @@ function setStatus(id, msg) { $(id).textContent = msg || ""; }
 
 $("nz-go").addEventListener("click", async () => {
   hideErr("nz-error");
-  if (!state.files.length) { showErr("nz-error", "Add at least one source document (pdf/docx/pptx)."); return; }
+  if (!state.files.length && !state.lapFile) { showErr("nz-error", "Add at least one source document (pdf/docx/pptx) or set the LAP."); return; }
+  if (!state.lapFile) { showErr("nz-error", "The Learning & Assessment Plan (LAP) is required — set it in the LAP slot above (or include it in the source documents)."); return; }
   const fd = new FormData();
   for (const f of state.files) fd.append("materials", f.file, f.name);
+  if (state.lapFile) fd.append("lap_file", state.lapFile, state.lapFile.name);
+  if (state.photoFile) fd.append("staff_photo", state.photoFile, state.photoFile.name);
   const context = $("nz-context") ? $("nz-context").value.trim() : "";
   if (context) fd.append("course_context", context);
 
@@ -545,6 +581,94 @@ async function finishNewJob(jobId, d) {
 function stripModule(text) {
   // show the first page body for the preview (drop module header)
   return text.replace(/<!-- CANVAS_MODULE_START -->[\s\S]*?<!-- CANVAS_MODULE_END -->\s*/, "");
+}
+
+/* ────────────────────────── RE-RUN + COMPARE ────────────────────────── */
+
+$("nr-go").addEventListener("click", async () => {
+  hideErr("nr-error");
+  if (!state.lastPkg) { showErr("nr-error", "No job to re-run — process a course first."); return; }
+  const ctx = $("nr-context").value.trim();
+  const prevJobId = state.lastPkg.jobId;
+  $("nr-go").disabled = true;
+  setStatus("nr-status", "re-running…");
+  try {
+    const res = await api("/api/v1/process/re-run", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ job_id: prevJobId, context: ctx }),
+    });
+    pollJob(`/api/v1/process/${res.job_id}`, {
+      onTick: (d) => { setStatus("nr-status", d.status + "…"); },
+      onDone: async (d) => {
+        $("nr-go").disabled = false;
+        setStatus("nr-status", "done — showing changes…");
+        state.prevJobId = prevJobId;
+        await finishNewJob(res.job_id, d);
+        $("nr-compare").hidden = false;
+        showCompare(res.job_id, prevJobId);
+      },
+      onFail: (d) => {
+        $("nr-go").disabled = false;
+        setStatus("nr-status", "failed");
+        showErr("nr-error", (d?.logs || []).slice(-3).join(" ") || "re-run failed — see logs.");
+      },
+    });
+  } catch (e) {
+    $("nr-go").disabled = false;
+    setStatus("nr-status", "");
+    showErr("nr-error", e.message);
+  }
+});
+
+$("nr-compare").addEventListener("click", () => {
+  if (!state.lastPkg || !state.prevJobId) return;
+  showCompare(state.lastPkg.jobId, state.prevJobId);
+});
+
+async function showCompare(newJobId, prevJobId) {
+  $("nr-compare-result").hidden = false;
+  $("nr-diff").innerHTML = '<div class="unchanged">loading diff…</div>';
+  try {
+    const d = await api(`/api/v1/process/${newJobId}/diff?with_id=${prevJobId}`);
+    renderDiff(d);
+  } catch (e) {
+    $("nr-diff").innerHTML = `<div class="unchanged">${esc(e.message)}</div>`;
+  }
+}
+
+function renderDiff(d) {
+  const el = $("nr-diff");
+  el.innerHTML = "";
+  if (!d.files.some((f) => f.changed)) {
+    el.innerHTML = '<div class="unchanged">No changes — the re-run produced identical output.</div>';
+    return;
+  }
+  for (const f of d.files) {
+    if (!f.changed) {
+      const div = document.createElement("div");
+      div.className = "unchanged";
+      div.textContent = f.file + " — unchanged";
+      el.appendChild(div);
+      continue;
+    }
+    const header = document.createElement("div");
+    header.className = "dfile";
+    header.innerHTML = `${esc(f.file)} <span class="stat">+${f.added} / −${f.removed}</span>`;
+    el.appendChild(header);
+    const pre = document.createElement("pre");
+    for (const line of (f.diff || [])) {
+      const span = document.createElement("div");
+      let cls = "ctx";
+      if (line.startsWith("+")) cls = "add";
+      else if (line.startsWith("-")) cls = "del";
+      else if (line.startsWith("@@")) cls = "hunk";
+      span.className = cls;
+      span.textContent = line;
+      pre.appendChild(span);
+    }
+    el.appendChild(pre);
+  }
 }
 
 /* ── deploy to canvas ── */

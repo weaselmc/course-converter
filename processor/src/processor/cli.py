@@ -117,6 +117,8 @@ def run_pipeline(
     course_context: str = "",
     course_urls: list[str] | str = "",
     dry_plan: bool = False,
+    lap_filename: str = "",
+    staff_photo: str = "",
 ) -> PipelineReport:
     # Merge course_context into course_hint if provided (backwards compat)
     if course_context and not course_hint:
@@ -154,8 +156,16 @@ def run_pipeline(
         print(f"      {d.filename}: {len(d.sections)} sections, {len(d.images)} images ({d.extraction})", file=sys.stderr)
 
     # LAP is the authoritative overarching source and must be present.
+    # If the operator explicitly supplied a LAP (dedicated slot), prefer that
+    # exact document; otherwise auto-detect by filename/content.
     from .convert import detect_lap
-    lap = detect_lap(docs)
+    lap = None
+    if lap_filename:
+        lap = next((d for d in docs if d.filename == lap_filename), None)
+        if lap is None:
+            lap = next((d for d in docs if lap_filename.lower().endswith(d.filename.lower())), None)
+    if lap is None:
+        lap = detect_lap(docs)
     if lap is None:
         raise ValueError(
             "No Learning & Assessment Plan (LAP) found in the document set. "
@@ -231,14 +241,16 @@ def run_pipeline(
     # cli.py lives at <repo>/processor/src/processor/cli.py → repo root is 3 parents up.
     _repo = _P(__file__).resolve().parents[3]
     _tpl = _repo / "templates" / "welcome"
-    # Detect a staff/headshot photo among the uploaded images (smallish raster)
-    # so the Lecturer Info page can use the real photo when it was dropped in.
-    staff_photo = ""
-    for d in docs:
-        for i in d.images:
-            ext = _P(i.suggested_name).suffix.lower()
-            if ext in (".jpg", ".jpeg", ".png", ".bmp") and not staff_photo:
-                staff_photo = i.suggested_name
+    # Staff photo: prefer the explicitly-picked one (dedicated slot); otherwise
+    # detect a raster among the uploaded images so the Lecturer Info page can
+    # use the real photo when one was dropped in.
+    _photo = staff_photo or ""
+    if not _photo:
+        for d in docs:
+            for i in d.images:
+                ext = _P(i.suggested_name).suffix.lower()
+                if ext in (".jpg", ".jpeg", ".png", ".bmp") and not _photo:
+                    _photo = i.suggested_name
     # Course further-reading links for the Welcome page (only external URLs).
     welcome_links = [u for u in context_urls if not u.startswith("http://localhost")]
     if _tpl.exists():
@@ -247,11 +259,11 @@ def run_pipeline(
             course_title=plan.course_title,
             units=plan.units if hasattr(plan, "units") else [],
             lap_filename=lap.filename,
-            staff_photo=staff_photo,
+            staff_photo=_photo,
             course_links=welcome_links,
         )
         (workdir / "welcome.md").write_text(welcome_md, encoding="utf-8")
-        print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, {len(welcome_media)} media refs)", file=sys.stderr)
+        print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, photo={'yes' if _photo else 'placeholder'})", file=sys.stderr)
     else:
         print("[welcome] WARNING: templates/welcome/ not found — skipping welcome module", file=sys.stderr)
 

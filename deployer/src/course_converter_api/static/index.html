@@ -83,6 +83,27 @@
           <button type="button" class="btn tiny" id="nz-choose-folder">📁 Choose a whole folder…</button>
         </div>
         <ul class="filelist" id="nz-files"></ul>
+
+        <!-- Dedicated slots: LAP (required) + Lecturer photo (optional) -->
+        <div class="slots2">
+          <label class="field">
+            <span>📘 Learning &amp; Assessment Plan <em class="req">(required)</em></span>
+            <div class="slotrow">
+              <input type="file" id="nz-lap" accept=".pdf,.doc,.docx" class="slotinput">
+              <button type="button" class="btn tiny" id="nz-lap-clear" title="Clear" aria-label="Clear LAP">✕</button>
+            </div>
+            <div class="slotstatus" id="nz-lap-status">Not set — pick the LAP so it's guaranteed in the package</div>
+          </label>
+          <label class="field">
+            <span>📷 Lecturer photo <em>(optional)</em></span>
+            <div class="slotrow">
+              <input type="file" id="nz-photo" accept=".jpg,.jpeg,.png,.bmp" class="slotinput">
+              <button type="button" class="btn tiny" id="nz-photo-clear" title="Clear" aria-label="Clear photo">✕</button>
+            </div>
+            <div class="slotstatus" id="nz-photo-status">Not set — template placeholder will be used</div>
+          </label>
+        </div>
+
         <label class="field">
           <span>Course context <em>(optional — notes, scheduling, lab times, or paste URLs)</em></span>
           <textarea id="nz-context" rows="3"
@@ -111,6 +132,26 @@
           </div>
           <h3 class="mini">Markdown preview</h3>
           <div class="md" id="nz-preview"></div>
+
+          <!-- Re-run + compare -->
+          <div id="nz-rerun">
+            <h3 class="mini">Re-run &amp; compare <em class="hint">(tweak the context, re-generate, see what changed)</em></h3>
+            <label class="field">
+              <span>New context / tweaks <em>(optional — what to change from this run)</em></span>
+              <textarea id="nr-context" rows="3"
+                placeholder="e.g. make the labs longer, add a quiz to session 2, or shift delivery to online"></textarea>
+            </label>
+            <div class="row wrap">
+              <button class="btn primary" id="nr-go">↻ Re-run course</button>
+              <button class="btn" id="nr-compare" hidden>⇄ Compare with previous</button>
+              <span class="status" id="nr-status"></span>
+            </div>
+            <div class="error" id="nr-error" hidden></div>
+            <div id="nr-compare-result" hidden>
+              <h3 class="mini">Changes <em class="hint">(before → after)</em></h3>
+              <div id="nr-diff" class="diff"></div>
+            </div>
+          </div>
         </div>
 
         <div id="nz-deploy" hidden>

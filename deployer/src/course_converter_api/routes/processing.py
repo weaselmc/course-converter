@@ -38,17 +38,50 @@ ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip"
 
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
 async def process(
-    materials: list[UploadFile] = File(..., description="pdf/docx/pptx files or a ZIP of them (multiple allowed)"),
+    materials: list[UploadFile] = File([], description="pdf/docx/pptx files or a ZIP of them (multiple allowed)"),
+    lap_file: UploadFile | None = File(None, description="the Learning & Assessment Plan document (required)"),
+    staff_photo: UploadFile | None = File(None, description="lecturer/staff photo (jpg/png/bmp)"),
     course_context: str | None = Form(None, description="course context: notes, scheduling, lab times, and/or URLs"),
     course_hint: str | None = Form(None, description="legacy: course title/shape hint (use course_context instead)"),
     course_urls: str | None = Form(None, description="legacy: further-reading URLs (use course_context instead)"),
     identity: AuthContext = Depends(require_auth),
 ) -> dict:
-    if not materials:
-        raise HTTPException(422, "at least one materials file is required")
+    if not materials and not lap_file:
+        raise HTTPException(422, "at least one source document, or a LAP, is required")
+    if lap_file is None:
+        raise HTTPException(422, "a Learning & Assessment Plan (LAP) is required — select it in the LAP slot")
 
     total = 0
     files: list[tuple[str, bytes]] = []
+    lap_filename = ""
+    staff_photo_name = ""
+
+    # LAP: required, first (so it's the authoritative document).
+    if lap_file is not None:
+        data = await lap_file.read()
+        if not data:
+            raise HTTPException(422, "the LAP file is empty")
+        name = sanitize_filename(lap_file.filename or "LAP.docx")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if f".{ext}" not in ALLOWED_EXT:
+            raise HTTPException(422, f"unsupported LAP file type '.{ext}' ({name}) — use pdf/doc/docx")
+        lap_filename = name
+        total += len(data)
+        files.append((name, data))
+
+    # Staff photo: optional, must be an image.
+    if staff_photo is not None:
+        data = await staff_photo.read()
+        if not data:
+            raise HTTPException(422, "the staff photo file is empty")
+        name = sanitize_filename(staff_photo.filename or "lecturer.jpg")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if f".{ext}" not in (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"):
+            raise HTTPException(422, f"staff photo must be jpg/jpeg/png/bmp (got '.{ext}')")
+        staff_photo_name = name
+        total += len(data)
+        files.append((name, data))
+
     for mf in materials:
         data = await mf.read()
         if not data:
@@ -77,6 +110,8 @@ async def process(
         detail={
             "materials_bytes": total,
             "files": [n for n, _ in files],
+            "lap_file": lap_filename,
+            "staff_photo": staff_photo_name,
             "course_hint": course_hint or "",
             "user": identity.upn,
         },
@@ -94,52 +129,66 @@ async def process(
     job.status = "running"
     threading.Thread(
         target=_run_process,
-        args=(job, files, course_context or "", identity.upn),
+        args=(job, files, course_context or "", identity.upn, lap_filename, staff_photo_name),
         daemon=True,
     ).start()
     return {"job_id": job.id, "status": job.status}
 
 
-def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: str) -> None:
+def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: str,
+                 lap_filename: str = "", staff_photo: str = "",
+                 input_dir: str | None = None) -> None:
+    """Run the pipeline. `input_dir` lets a re-run reuse a previous job's
+    materials instead of re-uploading; otherwise `files` are materialized
+    into a temp dir (and kept under jobs/<id>/materials for future re-runs)."""
     import shutil
     import tempfile
     import zipfile
     from pathlib import Path
 
     t0 = audit.now_ms()
+    keep = Path("jobs") / job.id / "materials"
+    reuse_dir = Path(input_dir) if input_dir else None
     tmp = Path(tempfile.mkdtemp(prefix="cc-materials-"))
     try:
         from processor.cli import run_pipeline
 
-        used: set[str] = set()
-        for name, data in files:
-            base, dot, ext = name.rpartition(".")
-            candidate, i = name, 1
-            while candidate.lower() in used:
-                candidate = f"{base}-{i}.{ext}" if dot else f"{name}-{i}"
-                i += 1
-            (tmp / candidate).write_bytes(data)
-            used.add(candidate.lower())
-            # a ZIP upload is unpacked into the same dir so the pipeline's
-            # directory branch sees its pdf/docx/pptx members
-            if candidate.lower().endswith(".zip"):
-                try:
-                    with zipfile.ZipFile(tmp / candidate) as z:
-                        for m in [n for n in z.namelist() if not n.endswith("/")]:
-                            target = tmp / sanitize_filename(Path(m).name)
-                            assert_within(tmp, target)
-                            target.parent.mkdir(parents=True, exist_ok=True)
-                            with z.open(m) as src, target.open("wb") as dst:
-                                dst.write(src.read())
-                    (tmp / candidate).unlink()
-                except zipfile.BadZipFile:
-                    (tmp / candidate).unlink()
-                    raise ValueError(f"'{name}' is not a valid ZIP archive")
+        if reuse_dir is None:
+            used: set[str] = set()
+            for name, data in files:
+                base, dot, ext = name.rpartition(".")
+                candidate, i = name, 1
+                while candidate.lower() in used:
+                    candidate = f"{base}-{i}.{ext}" if dot else f"{name}-{i}"
+                    i += 1
+                (tmp / candidate).write_bytes(data)
+                used.add(candidate.lower())
+                # a ZIP upload is unpacked into the same dir so the pipeline's
+                # directory branch sees its pdf/docx/pptx members
+                if candidate.lower().endswith(".zip"):
+                    try:
+                        with zipfile.ZipFile(tmp / candidate) as z:
+                            for m in [n for n in z.namelist() if not n.endswith("/")]:
+                                target = tmp / sanitize_filename(Path(m).name)
+                                assert_within(tmp, target)
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                with z.open(m) as src, target.open("wb") as dst:
+                                    dst.write(src.read())
+                        (tmp / candidate).unlink()
+                    except zipfile.BadZipFile:
+                        (tmp / candidate).unlink()
+                        raise ValueError(f"'{name}' is not a valid ZIP archive")
+            # Persist the materials so a re-run can reuse them without re-upload.
+            keep.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(tmp, keep, dirs_exist_ok=True)
+        else:
+            tmp = reuse_dir  # re-run: use the previous job's materials as-is
 
         out = Path("jobs") / job.id / "package.zip"
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        report = run_pipeline(str(tmp), str(out), course_context=context)
+        report = run_pipeline(str(tmp), str(out), course_context=context,
+                              lap_filename=lap_filename, staff_photo=staff_photo)
         job.detail["course"] = report.course
         job.detail["files"] = report.files
         job.detail["issues"] = [asdict(i) for i in report.issues if i.severity == "error"]
@@ -163,7 +212,10 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
             bytes_in=job.detail.get("materials_bytes"),
             job_id=job.id,
         )
-        shutil.rmtree(tmp, ignore_errors=True)
+        # Only clean the temp dir we created ourselves; a re-run's shared dir
+        # (jobs/<prev>/materials) is kept for future re-runs.
+        if reuse_dir is None:
+            shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(Path("jobs") / job.id / "work", ignore_errors=True)
 
 
@@ -208,3 +260,101 @@ def get_package_file(job_id: str, name: str) -> Response:
         raise HTTPException(404, f"'{safe}' not in package") from None
     media = "text/plain; charset=utf-8" if safe.endswith((".md", ".json", ".txt")) else "application/octet-stream"
     return Response(content=data, media_type=media)
+
+
+# ── re-run + compare ──────────────────────────────────────────────────────────
+# NOTE: registered before the /{job_id} path routes would collide, but FastAPI
+# resolves the literal "re-run" and "diff" segments first, so order is fine here.
+
+from pydantic import BaseModel
+
+
+class ReRunRequest(BaseModel):
+    job_id: str
+    context: str = ""
+
+
+@router.post("/re-run", status_code=202, dependencies=[Depends(require_auth)])
+async def rerun(req: ReRunRequest, identity: AuthContext = Depends(require_auth)) -> dict:
+    """Re-run a previous job's materials with (optionally) a new context.
+    The source docs are reused from jobs/<prev>/materials (no re-upload)."""
+    from pathlib import Path as _P
+
+    prev = store.get(req.job_id)
+    if prev is None or prev.kind != "process":
+        raise HTTPException(404, "previous job not found (or expired)")
+    if prev.status != "succeeded":
+        raise HTTPException(409, f"previous job did not succeed (status={prev.status})")
+
+    materials_dir = _P("jobs") / prev.id / "materials"
+    if not materials_dir.exists() or not any(materials_dir.iterdir()):
+        raise HTTPException(
+            409,
+            "materials for that job are no longer on disk — re-upload the documents and process again.",
+        )
+
+    job = Job(
+        id=new_job_id(),
+        kind="process",
+        status="queued",
+        detail={
+            "re_run_of": prev.id,
+            "materials_bytes": prev.detail.get("materials_bytes"),
+            "files": prev.detail.get("files", []),
+            "lap_file": prev.detail.get("lap_file", ""),
+            "staff_photo": prev.detail.get("staff_photo", ""),
+            "course_hint": req.context,
+            "user": identity.upn,
+        },
+    )
+    store.add(job)
+    job.status = "running"
+    threading.Thread(
+        target=_run_process,
+        args=(job, [], req.context, identity.upn,
+              prev.detail.get("lap_file", ""), prev.detail.get("staff_photo", ""),
+              str(materials_dir)),
+        daemon=True,
+    ).start()
+    return {"job_id": job.id, "status": job.status, "re_run_of": prev.id}
+
+
+@router.get("/{job_id}/diff", dependencies=[Depends(require_auth)])
+def compare(job_id: str, with_id: str = "") -> dict:
+    """Side-by-side (unified) diff of two succeeded jobs, file by file."""
+    import difflib
+    import io
+    import zipfile
+
+    job = store.get(job_id)
+    other = store.get(with_id) if with_id else None
+    if job is None or job.kind != "process" or job.status != "succeeded" or job._package_bytes is None:
+        raise HTTPException(404, "job not found or not succeeded")
+    if other is None or other.kind != "process" or other.status != "succeeded" or other._package_bytes is None:
+        raise HTTPException(404, "comparison job not found or not succeeded")
+
+    def read_md(job: Job) -> dict[str, str]:
+        files: dict[str, str] = {}
+        with zipfile.ZipFile(io.BytesIO(job._package_bytes)) as z:  # type: ignore[attr-defined]
+            for name in z.namelist():
+                if name.endswith(".md"):
+                    files[name] = z.read(name).decode("utf-8", errors="replace")
+        return files
+
+    before = read_md(other)
+    after = read_md(job)
+    diffs = []
+    for name in sorted(set(before) | set(after)):
+        ta, tb = before.get(name, ""), after.get(name, "")
+        if ta == tb:
+            diffs.append({"file": name, "changed": False})
+        else:
+            lines = list(difflib.unified_diff(
+                ta.splitlines(), tb.splitlines(),
+                fromfile=f"{name} (before)", tofile=f"{name} (after)", lineterm="",
+            ))
+            diffs.append({"file": name, "changed": True, "diff": lines,
+                          "added": sum(1 for l in lines if l.startswith("+") and not l.startswith("+++")),
+                          "removed": sum(1 for l in lines if l.startswith("-") and not l.startswith("---")),
+                          })
+    return {"job_id": job_id, "with": with_id, "files": diffs}
