@@ -38,8 +38,9 @@ ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip"
 @router.post("", status_code=202, dependencies=[Depends(require_auth)])
 async def process(
     materials: list[UploadFile] = File(..., description="pdf/docx/pptx files or a ZIP of them (multiple allowed)"),
-    course_hint: str | None = Form(None, description="course title/shape hint for the planner"),
-    course_urls: str | None = Form(None, description="further-reading URLs, one per line (optional)"),
+    course_context: str | None = Form(None, description="course context: notes, scheduling, lab times, and/or URLs"),
+    course_hint: str | None = Form(None, description="legacy: course title/shape hint (use course_context instead)"),
+    course_urls: str | None = Form(None, description="legacy: further-reading URLs (use course_context instead)"),
     identity: AuthContext = Depends(require_auth),
 ) -> dict:
     if not materials:
@@ -79,17 +80,26 @@ async def process(
             "user": identity.upn,
         },
     )
+    # Merge legacy fields into course_context if the new field is empty
+    if not course_context:
+        parts = []
+        if course_hint:
+            parts.append(course_hint)
+        if course_urls:
+            parts.append(course_urls)
+        course_context = "\n".join(parts) if parts else None
+
     store.add(job)
     job.status = "running"
     threading.Thread(
         target=_run_process,
-        args=(job, files, course_hint or "", course_urls or "", identity.upn),
+        args=(job, files, course_context or "", identity.upn),
         daemon=True,
     ).start()
     return {"job_id": job.id, "status": job.status}
 
 
-def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, urls: str, user: str) -> None:
+def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: str) -> None:
     import shutil
     import tempfile
     import zipfile
@@ -128,7 +138,7 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, urls: str,
         out = Path("jobs") / job.id / "package.zip"
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        report = run_pipeline(str(tmp), str(out), course_hint=hint, course_urls=urls)
+        report = run_pipeline(str(tmp), str(out), course_hint=context)
         job.detail["course"] = report.course
         job.detail["files"] = report.files
         job.detail["issues"] = [asdict(i) for i in report.issues if i.severity == "error"]

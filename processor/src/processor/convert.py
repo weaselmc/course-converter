@@ -166,6 +166,7 @@ def convert_page(
     media_manifest: list[str],
     on_retry: str | None = None,
     course_urls: list[str] | str = "",
+    url_content: str = "",
 ) -> tuple[str, int]:
     """Convert one page. Returns (md_block, retry_count). Raises on final failure."""
     system = _prompt("system_prompt_page.md")
@@ -194,6 +195,13 @@ def convert_page(
             + "\n".join(f"- {u}" for u in urls)
             + "\n"
         )
+        if url_content:
+            urls_block += (
+                "\nFETCHED CONTENT FROM THOSE URLS (use this to inform the page — lab names, durations, "
+                "structure, prerequisites. Weave the specifics in rather than just linking):\n"
+                + url_content[:8000]
+                + "\n"
+            )
 
     user = (
         f"COURSE CONTEXT\n"

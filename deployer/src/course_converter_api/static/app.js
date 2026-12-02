@@ -410,10 +410,8 @@ $("nz-go").addEventListener("click", async () => {
   if (!state.files.length) { showErr("nz-error", "Add at least one source document (pdf/docx/pptx)."); return; }
   const fd = new FormData();
   for (const f of state.files) fd.append("materials", f.file, f.name);
-  const hint = $("nz-hint").value.trim();
-  if (hint) fd.append("course_hint", hint);
-  const urls = $("nz-urls") ? $("nz-urls").value.trim() : "";
-  if (urls) fd.append("course_urls", urls);
+  const context = $("nz-context") ? $("nz-context").value.trim() : "";
+  if (context) fd.append("course_context", context);
 
   setStatus("nz-status", "starting…");
   $("nz-go").disabled = true;

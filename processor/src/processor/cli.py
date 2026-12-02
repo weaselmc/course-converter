@@ -53,13 +53,62 @@ def _extract_inputs(path: str | Path) -> list[SourceDoc]:
     return ingest([str(f) for f in files])
 
 
+def _fetch_url_content(urls: list[str], max_chars: int = 12000) -> str:
+    """Fetch each URL and extract readable text. Returns a combined digest."""
+    import re as _re
+    import urllib.request
+
+    parts: list[str] = []
+    for url in urls[:6]:  # cap at 6 URLs to keep the prompt manageable
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (course-converter)"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw = resp.read(200_000).decode("utf-8", "replace")
+            # Strip HTML tags (crude but effective)
+            text = _re.sub(r"<script[^>]*>.*?</script>", "", raw, flags=_re.DOTALL)
+            text = _re.sub(r"<style[^>]*>.*?</style>", "", text, flags=_re.DOTALL)
+            text = _re.sub(r"<[^>]+>", " ", text)
+            text = _re.sub(r"\s+", " ", text).strip()
+            if text:
+                parts.append(f"### From: {url}\n{text[:max_chars // max(len(urls[:6]), 1)]}")
+        except Exception as exc:
+            parts.append(f"### From: {url}\n[fetch failed: {exc}]")
+    return "\n\n".join(parts)
+
+
 def run_pipeline(
     input_path: str,
     output_zip: str,
     course_hint: str = "",
+    course_context: str = "",
     course_urls: list[str] | str = "",
     dry_plan: bool = False,
 ) -> PipelineReport:
+    # Merge course_context into course_hint if provided (backwards compat)
+    if course_context and not course_hint:
+        course_hint = course_context
+
+    # Extract URLs from the context (free text + URLs)
+    import re
+    context_urls: list[str] = []
+    if course_hint:
+        context_urls = re.findall(r"https?://[^\s)\]\"']+", course_hint)
+    # Also include explicit course_urls if provided
+    if isinstance(course_urls, str):
+        for u in re.findall(r"https?://[^\s)\]\"']+", course_urls):
+            if u not in context_urls:
+                context_urls.append(u)
+    elif isinstance(course_urls, list):
+        for u in course_urls:
+            if u not in context_urls:
+                context_urls.append(u)
+
+    # Fetch URL content for the prompt
+    url_content = ""
+    if context_urls:
+        url_content = _fetch_url_content(context_urls)
+        print(f"[url] fetched {len(context_urls)} URL(s) → {len(url_content)} chars of context", file=sys.stderr)
+
     started = datetime.now(timezone.utc).isoformat()
     docs = _extract_inputs(input_path)
     print(f"[1/5] ingested {len(docs)} document(s)", file=sys.stderr)
@@ -101,7 +150,7 @@ def run_pipeline(
     for s in plan.sessions:
         blocks = []
         for p in s.pages:
-            md, n = convert_page(plan, s, p, docs, media_manifest, course_urls=course_urls)
+            md, n = convert_page(plan, s, p, docs, media_manifest, course_urls=course_urls, url_content=url_content)
             retries += n
             blocks.append(md)
             print(f"      {s.file} #{p.order} [{p.type}] {p.title}  (retries: {n})", file=sys.stderr)
