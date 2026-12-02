@@ -238,9 +238,21 @@ def run_pipeline(
     # --- Build the Welcome module (position 1) from the TAFE template ---
     from .welcome import build_welcome
     from pathlib import Path as _P
-    # cli.py lives at <repo>/processor/src/processor/cli.py → repo root is 3 parents up.
-    _repo = _P(__file__).resolve().parents[3]
-    _tpl = _repo / "templates" / "welcome"
+    import os as _os
+    def _find_template_dir():
+        """Locate templates/welcome across local-dev and Azure-deploy layouts."""
+        cands = []
+        env = _os.environ.get("WELCOME_TEMPLATE_DIR")
+        if env:
+            cands.append(_P(env))
+        cands.append(_P.cwd() / "templates" / "welcome")
+        for i in range(0, 6):
+            cands.append(_P(__file__).resolve().parents[i] / "templates" / "welcome")
+        for c in cands:
+            if c.exists() and (c / "Home.md").exists():
+                return c
+        return None
+    _tpl = _find_template_dir()
     # Staff photo: prefer the explicitly-picked one (dedicated slot); otherwise
     # detect a raster among the uploaded images so the Lecturer Info page can
     # use the real photo when one was dropped in.
