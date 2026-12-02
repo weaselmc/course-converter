@@ -192,6 +192,20 @@ def run_pipeline(
     for w in plan.warnings:
         print(f"      warning: {w}", file=sys.stderr)
 
+    # The Welcome module owns position 1. If the planner already reserved it
+    # (first session at position >= 2) we keep its numbering; otherwise shift
+    # every session back by one so Session 1 lands at position 2.
+    _first_pos = int(plan.sessions[0].position) if plan.sessions else 1
+    if _first_pos < 2:
+        for s in plan.sessions:
+            try:
+                s.position = int(s.position) + 1
+            except (TypeError, ValueError):
+                pass
+        print(f"      welcome at position 1; sessions shifted to 2..{len(plan.sessions)+1}", file=sys.stderr)
+    else:
+        print(f"      welcome at position 1; sessions already start at {_first_pos}", file=sys.stderr)
+
     media_manifest = sorted({i.suggested_name for i in d.images for d in docs})
     pages_by_file: dict[str, list[str]] = {}
     retries = 0
@@ -210,6 +224,37 @@ def run_pipeline(
 
     workdir = Path(output_zip).parent / f".validate-{Path(output_zip).stem}"
     workdir.mkdir(parents=True, exist_ok=True)
+
+    # --- Build the Welcome module (position 1) from the TAFE template ---
+    from .welcome import build_welcome
+    from pathlib import Path as _P
+    # cli.py lives at <repo>/processor/src/processor/cli.py → repo root is 3 parents up.
+    _repo = _P(__file__).resolve().parents[3]
+    _tpl = _repo / "templates" / "welcome"
+    # Detect a staff/headshot photo among the uploaded images (smallish raster)
+    # so the Lecturer Info page can use the real photo when it was dropped in.
+    staff_photo = ""
+    for d in docs:
+        for i in d.images:
+            ext = _P(i.suggested_name).suffix.lower()
+            if ext in (".jpg", ".jpeg", ".png", ".bmp") and not staff_photo:
+                staff_photo = i.suggested_name
+    # Course further-reading links for the Welcome page (only external URLs).
+    welcome_links = [u for u in context_urls if not u.startswith("http://localhost")]
+    if _tpl.exists():
+        welcome_md, welcome_media = build_welcome(
+            template_dir=_tpl,
+            course_title=plan.course_title,
+            units=plan.units if hasattr(plan, "units") else [],
+            lap_filename=lap.filename,
+            staff_photo=staff_photo,
+            course_links=welcome_links,
+        )
+        (workdir / "welcome.md").write_text(welcome_md, encoding="utf-8")
+        print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, {len(welcome_media)} media refs)", file=sys.stderr)
+    else:
+        print("[welcome] WARNING: templates/welcome/ not found — skipping welcome module", file=sys.stderr)
+
     session_by_file = {s.file: s for s in plan.sessions}
     for idx, (fname, blocks) in enumerate(pages_by_file.items(), 1):
         s = session_by_file.get(fname)
@@ -229,6 +274,34 @@ def run_pipeline(
             if i.suggested_name not in seen:
                 seen.add(i.suggested_name)
                 (media_dir / i.suggested_name).write_bytes(i.blob)
+
+    # Pull the static Welcome media (Student Support images, placeholder headshot)
+    # into the package so the welcome.md media references resolve.
+    _tpl_media = _tpl / "media" if "_tpl" in dir() else None
+    if _tpl_media and _tpl_media.exists():
+        for mf in sorted(_tpl_media.iterdir()):
+            if mf.is_file() and mf.name not in seen:
+                (media_dir / mf.name).write_bytes(mf.read_bytes())
+                seen.add(mf.name)
+
+    # The LAP page links to the uploaded LAP as a document — copy it into media/
+    # under the slug 'LAP.docx' (no spaces) so the link resolves + validates.
+    if lap is not None:
+        if "LAP.docx" not in seen:
+            _src = None
+            for c in Path(input_path).glob(lap.filename):
+                _src = c
+                break
+            if _src is None:
+                for c in Path(input_path).rglob("*"):
+                    if c.is_file() and c.name == lap.filename:
+                        _src = c
+                        break
+            if _src is not None:
+                (media_dir / "LAP.docx").write_bytes(_src.read_bytes())
+                seen.add("LAP.docx")
+            else:
+                print(f"[lap] WARNING: could not locate {lap.filename} to copy into media/", file=sys.stderr)
 
     print("[4/5] validating package ...", file=sys.stderr)
     issues = validate_package(workdir, media_dir)
@@ -252,7 +325,31 @@ def run_pipeline(
         issues=issues,
         retries=retries,
     )
-    out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict())
+    # Assemble the deterministic extras: the Welcome module + its media + LAP doc.
+    extra_files: dict[str, str] = {}
+    extra_media: dict[str, bytes] = {}
+    _wmd = workdir / "welcome.md"
+    if _wmd.exists():
+        extra_files["welcome.md"] = _wmd.read_text(encoding="utf-8")
+    if "_tpl" in dir() and _tpl and (_tpl / "media").exists():
+        for mf in sorted((_tpl / "media").iterdir()):
+            if mf.is_file():
+                extra_media[mf.name] = mf.read_bytes()
+    if lap is not None and "LAP.docx" not in extra_media:
+        _lap_src = None
+        for _c in (Path(input_path).glob(lap.filename), Path(input_path).rglob("*")):
+            for _c2 in _c:
+                if _c2.is_file() and _c2.name == lap.filename:
+                    _lap_src = _c2
+                    break
+            if _lap_src:
+                break
+        if _lap_src is not None:
+            # Save under a slug (no spaces) so the welcome.md media link resolves.
+            extra_media["LAP.docx"] = _lap_src.read_bytes()
+
+    out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict(),
+                        extra_files=extra_files, extra_media=extra_media)
     shutil.rmtree(workdir, ignore_errors=True)
     print(f"[5/5] package written: {out} ({out.stat().st_size:,} bytes)", file=sys.stderr)
     return report
