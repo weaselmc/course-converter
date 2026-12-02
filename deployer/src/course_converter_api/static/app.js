@@ -412,6 +412,8 @@ $("nz-go").addEventListener("click", async () => {
   for (const f of state.files) fd.append("materials", f.file, f.name);
   const hint = $("nz-hint").value.trim();
   if (hint) fd.append("course_hint", hint);
+  const urls = $("nz-urls") ? $("nz-urls").value.trim() : "";
+  if (urls) fd.append("course_urls", urls);
 
   setStatus("nz-status", "starting…");
   $("nz-go").disabled = true;

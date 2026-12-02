@@ -57,6 +57,7 @@ def run_pipeline(
     input_path: str,
     output_zip: str,
     course_hint: str = "",
+    course_urls: list[str] | str = "",
     dry_plan: bool = False,
 ) -> PipelineReport:
     started = datetime.now(timezone.utc).isoformat()
@@ -100,7 +101,7 @@ def run_pipeline(
     for s in plan.sessions:
         blocks = []
         for p in s.pages:
-            md, n = convert_page(plan, s, p, docs, media_manifest)
+            md, n = convert_page(plan, s, p, docs, media_manifest, course_urls=course_urls)
             retries += n
             blocks.append(md)
             print(f"      {s.file} #{p.order} [{p.type}] {p.title}  (retries: {n})", file=sys.stderr)
@@ -108,9 +109,14 @@ def run_pipeline(
 
     workdir = Path(output_zip).parent / f".validate-{Path(output_zip).stem}"
     workdir.mkdir(parents=True, exist_ok=True)
-    for fname, blocks in pages_by_file.items():
+    session_by_file = {s.file: s for s in plan.sessions}
+    for idx, (fname, blocks) in enumerate(pages_by_file.items(), 1):
+        s = session_by_file.get(fname)
+        title = (s.title if s and s.title else fname.replace(".md", "").replace("-", " ").replace("_", " ").title())
+        code = (s.code if s and s.code else "TBC")
+        pos = (s.position if s and int(s.position) > 0 else idx)
         (workdir / fname).write_text(
-            f"<!-- CANVAS_MODULE_START -->\nMODULE_TITLE: x\nMODULE_CODE: x\nMODULE_POSITION: 1\n<!-- CANVAS_MODULE_END -->\n\n"
+            f"<!-- CANVAS_MODULE_START -->\nMODULE_TITLE: {title}\nMODULE_CODE: {code}\nMODULE_POSITION: {pos}\n<!-- CANVAS_MODULE_END -->\n\n"
             + "\n\n".join(blocks),
             encoding="utf-8",
         )
@@ -156,11 +162,17 @@ def main() -> None:
     ap.add_argument("--input", required=True, help="folder or ZIP with pdf/docx/pptx")
     ap.add_argument("--output", default="packages/course.zip")
     ap.add_argument("--course-hint", default="", help="course title/shape hint for the planner")
+    ap.add_argument("--course-urls", default="", help="further-reading URLs (newline/comma separated)")
     ap.add_argument("--dry-plan", action="store_true", help="stop after the course plan (no page conversion)")
     args = ap.parse_args()
 
     try:
-        report = run_pipeline(args.input, args.output, args.course_hint, args.dry_plan)
+        report = run_pipeline(
+            args.input, args.output,
+            course_hint=args.course_hint,
+            course_urls=args.course_urls,
+            dry_plan=args.dry_plan,
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1)

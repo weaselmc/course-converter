@@ -39,6 +39,7 @@ ALLOWED_EXT = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip"
 async def process(
     materials: list[UploadFile] = File(..., description="pdf/docx/pptx files or a ZIP of them (multiple allowed)"),
     course_hint: str | None = Form(None, description="course title/shape hint for the planner"),
+    course_urls: str | None = Form(None, description="further-reading URLs, one per line (optional)"),
     identity: AuthContext = Depends(require_auth),
 ) -> dict:
     if not materials:
@@ -127,7 +128,7 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], hint: str, user: str)
         out = Path("jobs") / job.id / "package.zip"
         out.parent.mkdir(parents=True, exist_ok=True)
 
-        report = run_pipeline(str(tmp), str(out), course_hint=hint)
+        report = run_pipeline(str(tmp), str(out), course_hint=hint, course_urls=course_urls or "")
         job.detail["course"] = report.course
         job.detail["files"] = report.files
         job.detail["issues"] = [asdict(i) for i in report.issues if i.severity == "error"]

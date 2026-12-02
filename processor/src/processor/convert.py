@@ -165,6 +165,7 @@ def convert_page(
     docs: list[SourceDoc],
     media_manifest: list[str],
     on_retry: str | None = None,
+    course_urls: list[str] | str = "",
 ) -> tuple[str, int]:
     """Convert one page. Returns (md_block, retry_count). Raises on final failure."""
     system = _prompt("system_prompt_page.md")
@@ -176,6 +177,24 @@ def convert_page(
         for s in sections
     ) or "(no source material assigned — emit the page with honest placeholders)"
 
+    # Normalize course_urls to a list of URL strings
+    urls: list[str] = []
+    if isinstance(course_urls, str):
+        urls = [u.strip() for u in re.split(r"[\n,]", course_urls) if u.strip().startswith("http")]
+    elif isinstance(course_urls, (list, tuple)):
+        urls = [str(u).strip() for u in course_urls if str(u).strip().startswith("http")]
+
+    urls_block = ""
+    if urls:
+        urls_block = (
+            "\nFURTHER-READING URLS (weave the most relevant ones into this page as Markdown links "
+            "where they genuinely add value — e.g. a 'For further reading' line or inline alongside the "
+            "concept they document. Do NOT dump all of them on every page; use 1-3 per page max, only "
+            "where they fit):\n"
+            + "\n".join(f"- {u}" for u in urls)
+            + "\n"
+        )
+
     user = (
         f"COURSE CONTEXT\n"
         f"course: {plan.course_title} ({plan.course_code})\n"
@@ -183,6 +202,7 @@ def convert_page(
         f"session: {session.title} (position {session.position})\n"
         f"prerequisite session title: {session.prerequisite or '(none)'}\n"
         f"media manifest (the ONLY allowed media/ filenames): {media_manifest or '[]'}\n\n"
+        f"{urls_block}"
         f"PAGE SPEC (follow exactly)\n"
         f"file: {session.file}\n"
         f"PAGE_TITLE: {page.title}\n"
