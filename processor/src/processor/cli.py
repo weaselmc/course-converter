@@ -280,6 +280,48 @@ def run_pipeline(
                     _photo = i.suggested_name
     # Course further-reading links for the Welcome page (only external URLs).
     welcome_links = [u for u in context_urls if not u.startswith("http://localhost")]
+
+    # Extract learning objectives from the KADs (via LLM) for the Welcome Home page.
+    learning_objectives: list[str] = []
+    mode_of_delivery = ""
+    try:
+        from .convert import _client as _get_client
+        import re as _re
+        # Gather a sample of KAD text (first 3000 chars of each doc, up to 4 docs).
+        sample_parts = []
+        for d in docs[:4]:
+            text = d.text[:3000] if hasattr(d, "text") else ""
+            if text:
+                sample_parts.append(text)
+        sample = "\n\n---\n\n".join(sample_parts)[:15000]
+        if sample:
+            _c = _get_client()
+            _resp = _c.chat.completions.create(
+                deployment=settings.openai_deployment,
+                messages=[
+                    {"role": "system", "content": "You extract learning objectives and delivery mode from VET course documents. Respond with valid JSON only."},
+                    {"role": "user", "content": (
+                        f"From these course documents, extract:\n"
+                        f"1. 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
+                        f"2. The mode of delivery (e.g. 'face-to-face', 'online', 'blended', 'practical workshop') — pick the most accurate from the document.\n\n"
+                        f"Return JSON: {{\"objectives\": [\"...\", \"...\"], \"mode_of_delivery\": \"...\"}}\n\n"
+                        f"Documents:\n{sample}"
+                    )},
+                ],
+                max_tokens=500,
+                temperature=0.1,
+            )
+            import json as _json
+            _raw = _resp.choices[0].message.content or ""
+            _m = _re.search(r"\{.*\}", _raw, _re.S)
+            if _m:
+                _data = _json.loads(_m.group())
+                learning_objectives = _data.get("objectives", [])[:8]
+                mode_of_delivery = _data.get("mode_of_delivery", "")
+                print(f"[welcome] extracted {len(learning_objectives)} objectives, mode={mode_of_delivery}", file=sys.stderr)
+    except Exception as _e:
+        print(f"[welcome] objective extraction skipped: {_e}", file=sys.stderr)
+
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(
             template_dir=_tpl,
@@ -288,6 +330,8 @@ def run_pipeline(
             lap_filename=lap.filename,
             staff_photo=_photo,
             course_links=welcome_links,
+            learning_objectives=learning_objectives,
+            mode_of_delivery=mode_of_delivery,
         )
         (workdir / "welcome.md").write_text(welcome_md, encoding="utf-8")
         print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, photo={'yes' if _photo else 'placeholder'})", file=sys.stderr)

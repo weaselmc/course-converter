@@ -54,11 +54,17 @@ def build_welcome(
     lap_filename: str = "",
     staff_photo: str = "",
     course_links: list[str] | None = None,
+    learning_objectives: list[str] | None = None,
+    mode_of_delivery: str = "",
 ) -> tuple[str, list[str]]:
     """Build welcome.md. Returns (markdown, media_files_needed).
 
     media_files_needed lists the media/ filenames the welcome.md references,
     so the package builder can include them.
+
+    learning_objectives: list of 3-8 short phrases (e.g. "Configure user
+      permissions in Azure AD") — fills the "You will learn how to:" section.
+    mode_of_delivery: e.g. "face-to-face, online" — fills the Mode of delivery line.
     """
     tdir = Path(template_dir)
     units = units or []
@@ -98,11 +104,40 @@ def build_welcome(
                 f"This course focuses on {course_title or 'the unit of competency'} and its associated assessment.",
             )
             body = body.replace("\\[insert topic or theme\\]", course_title or "the unit of competency")
-            # Append course links + units just before the "Course Navigation" section.
-            inject = units_block + links_block
+
+            # Fill the "You will learn how to:" section from the KADs.
+            if learning_objectives:
+                obj_list = "\n".join(f"- {o}." for o in learning_objectives)
+                # Replace the placeholder block (3 items with blank lines between)
+                # with the real objectives.
+                body = re.sub(
+                    r"(You will learn how to:)(?:\s*\n(?:-\s*\\?\[.*?\\?\]\.?\s*\n?)+)",
+                    r"\1\n\n" + obj_list,
+                    body,
+                    flags=re.S,
+                )
+            # Fill the Mode of delivery.
+            if mode_of_delivery:
+                body = body.replace("\\[face-to-face, online, blended, practical workshop\\]", mode_of_delivery)
+                body = body.replace("[face-to-face, online, blended, practical workshop]", mode_of_delivery)
+            # Replace the training.gov placeholder with the actual links.
+            if course_links:
+                link_list = "\n".join(f"- {u}" for u in course_links)
+                body = body.replace("\\[Add links to training.gov unit/s\\]", link_list)
+                body = body.replace("[Add links to training.gov unit/s]", link_list)
+
+            # Append units + course links block just before "Course Navigation".
+            inject = ""
+            if units:
+                ul = "\n".join(
+                    f"- **{u.get('code', '')}**: {u.get('name', '')}"
+                    + (f" ([training.gov]({u['link']}))" if u.get("link") else "")
+                    for u in units
+                )
+                inject += f"\n### Units in this course\n\n{ul}\n"
             if "## Course Navigation" in body:
                 body = body.replace("## Course Navigation", inject + "\n---\n\n## Course Navigation")
-            else:
+            elif inject:
                 body = body + inject
 
         # LAP page: link to the uploaded LAP document (slugged to avoid spaces).
