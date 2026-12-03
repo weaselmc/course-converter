@@ -33,6 +33,7 @@ router = APIRouter(prefix="/api/v1/canvas", tags=["canvas"])
 class CanvasDownloadRequest(BaseModel):
     course_id: str
     canvas_url: str = "https://learn.tafe.wa.edu.au"
+    access_token: str = ""  # optional: overrides the server-side token
     context: str = ""  # optional: what to focus the recommendations on
 
 
@@ -47,15 +48,16 @@ def _get_canvas_token() -> str | None:
     return os.environ.get("CANVAS_ACCESS_TOKEN")
 
 
-def _run_canvas_download(job: Job, course_id: str, canvas_url: str, context: str, user: str) -> None:
+def _run_canvas_download(job: Job, course_id: str, canvas_url: str, access_token: str, context: str, user: str) -> None:
     """Download the course from Canvas, convert to MD, and get LLM recommendations."""
     t0 = audit.now_ms()
     try:
         from .canvas_download import download_course
 
-        token = _get_canvas_token()
+        # Prefer the user-provided token; fall back to the server-side one.
+        token = access_token or _get_canvas_token()
         if not token:
-            raise RuntimeError("Canvas token not configured (include.py or CANVAS_ACCESS_TOKEN)")
+            raise RuntimeError("No Canvas access token — paste one in the token field or set CANVAS_ACCESS_TOKEN on the server")
 
         result = download_course(canvas_url, course_id, token)
 
@@ -140,7 +142,7 @@ async def download(req: CanvasDownloadRequest, identity: AuthContext = Depends(r
     job.status = "running"
     threading.Thread(
         target=_run_canvas_download,
-        args=(job, req.course_id, req.canvas_url, req.context, identity.upn),
+        args=(job, req.course_id, req.canvas_url, req.access_token, req.context, identity.upn),
         daemon=True,
     ).start()
     return {"job_id": job.id, "status": job.status}

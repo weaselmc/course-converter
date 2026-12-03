@@ -950,6 +950,7 @@ $("cv-go").addEventListener("click", async () => {
       body: JSON.stringify({
         course_id: courseId,
         canvas_url: $("cv-url").value.trim() || "https://learn.tafe.wa.edu.au",
+        access_token: $("cv-token").value.trim(),
         context: $("cv-context").value.trim(),
       }),
     });

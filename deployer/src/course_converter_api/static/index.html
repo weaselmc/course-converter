@@ -185,9 +185,12 @@
       The app pulls every module + page via the Canvas API and loads them
       below so you can refine any page individually.</p>
       <div class="row" style="margin-bottom:.5rem">
-        <input type="text" id="cv-course-id" class="input" placeholder="Canvas course ID (e.g. 2477)" style="max-width:180px">
+        <input type="text" id="cv-course-id" class="input" placeholder="Canvas course ID (e.g. 2477)" style="max-width:160px">
         <input type="text" id="cv-url" class="input grow" value="https://learn.tafe.wa.edu.au" placeholder="Canvas URL">
-        <textarea id="cv-context" rows="1" placeholder="Optional focus for recommendations (e.g. 'improve quiz structure')" style="max-width:320px;resize:none"></textarea>
+      </div>
+      <div class="row" style="margin-bottom:.5rem">
+        <input type="password" id="cv-token" class="input grow" placeholder="Canvas access token (blank = use server token)" autocomplete="off">
+        <textarea id="cv-context" rows="1" placeholder="Optional focus for recommendations" style="max-width:280px;resize:none"></textarea>
         <button class="btn primary" id="cv-go">Download</button>
       </div>
       <div class="status" id="cv-status"></div>
