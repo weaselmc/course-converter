@@ -210,6 +210,15 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
             _build_job_archive(job, report)
         except Exception as _ae:  # never let archiving break the job result
             job.log(f"archive warning: {_ae}")
+        # Durable backup: also push the archive to Blob storage so it survives
+        # the app's ephemeral local disk (scale-to-zero / redeploy). Best-effort.
+        try:
+            from pathlib import Path
+            from .. import blobstore
+            if blobstore.upload_job_archive(job.id, Path("jobs") / job.id):
+                job.log("archive backed up to Blob storage (durable)")
+        except Exception as _be:
+            job.log(f"blob backup skipped: {_be}")
         audit.record(
             user=user,
             action="process",

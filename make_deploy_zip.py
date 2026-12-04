@@ -42,6 +42,7 @@ python-docx
 python-pptx
 azure-ai-documentintelligence
 azure-identity
+azure-storage-blob
 """
 
 
