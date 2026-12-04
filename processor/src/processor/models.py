@@ -103,6 +103,7 @@ class PipelineReport:
     media: list[str] = field(default_factory=list)
     issues: list[ValidationIssue] = field(default_factory=list)
     retries: int = 0
+    llm_log: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)

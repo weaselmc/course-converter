@@ -158,6 +158,12 @@ def run_pipeline(
             print(f"[lab-ref] derived {len(lab_reference)} chars of clean lab reference", file=sys.stderr)
 
     started = datetime.now(timezone.utc).isoformat()
+    # Fresh LLM call log for this run (captured into the report for the archive).
+    try:
+        from .convert import clear_llm_log
+        clear_llm_log()
+    except Exception:
+        pass
     docs = _extract_inputs(input_path)
     print(f"[1/5] ingested {len(docs)} document(s)", file=sys.stderr)
     for d in docs:
@@ -320,29 +326,36 @@ def run_pipeline(
         sample = "\n\n---\n\n".join(sample_parts)[:15000]
         if sample:
             _c = _get_client()
+            _extract_system = "You extract structured course details from VET documents. Respond with valid JSON only."
+            _extract_user = (
+                f"From these course documents, extract the following. Be accurate; if a field is not present, use an empty string or empty list.\n"
+                f"1. objectives: 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
+                f"2. mode_of_delivery: e.g. 'face-to-face, online, blended, practical workshop' — the most accurate from the document\n"
+                f"3. assessment_schedule: list of {{name, due, weight}} for each assessment (name = assessment title, due = 'Week N' or a date, weight = '% or pass mark')\n"
+                f"4. delivery_period: e.g. 'March–June 2027'\n"
+                f"5. campus: delivery location / campus / room\n"
+                f"6. lecturer_name: the lecturer/tutor name\n"
+                f"7. lecturer_email: the lecturer email address (empty if none)\n"
+                f"8. lecturer_contact: phone or other contact (empty if none)\n\n"
+                f"Return JSON: {{\"objectives\":[\"...\"],\"mode_of_delivery\":\"...\",\"assessment_schedule\":[{{\"name\":\"...\",\"due\":\"...\",\"weight\":\"...\"}}],\"delivery_period\":\"...\",\"campus\":\"...\",\"lecturer_name\":\"...\",\"lecturer_email\":\"...\",\"lecturer_contact\":\"...\"}}\n\n"
+                f"Documents:\n{sample}"
+            )
             _resp = _c.chat.completions.create(
                 deployment=settings.openai_deployment,
                 messages=[
-                    {"role": "system", "content": "You extract structured course details from VET documents. Respond with valid JSON only."},
-                    {"role": "user", "content": (
-                        f"From these course documents, extract the following. Be accurate; if a field is not present, use an empty string or empty list.\n"
-                        f"1. objectives: 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
-                        f"2. mode_of_delivery: e.g. 'face-to-face, online, blended, practical workshop' — the most accurate from the document\n"
-                        f"3. assessment_schedule: list of {{name, due, weight}} for each assessment (name = assessment title, due = 'Week N' or a date, weight = '% or pass mark')\n"
-                        f"4. delivery_period: e.g. 'March–June 2027'\n"
-                        f"5. campus: delivery location / campus / room\n"
-                        f"6. lecturer_name: the lecturer/tutor name\n"
-                        f"7. lecturer_email: the lecturer email address (empty if none)\n"
-                        f"8. lecturer_contact: phone or other contact (empty if none)\n\n"
-                        f"Return JSON: {{\"objectives\":[\"...\"],\"mode_of_delivery\":\"...\",\"assessment_schedule\":[{{\"name\":\"...\",\"due\":\"...\",\"weight\":\"...\"}}],\"delivery_period\":\"...\",\"campus\":\"...\",\"lecturer_name\":\"...\",\"lecturer_email\":\"...\",\"lecturer_contact\":\"...\"}}\n\n"
-                        f"Documents:\n{sample}"
-                    )},
+                    {"role": "system", "content": _extract_system},
+                    {"role": "user", "content": _extract_user},
                 ],
                 max_tokens=1200,
                 temperature=0.1,
             )
             import json as _json
             _raw = _resp.choices[0].message.content or ""
+            try:
+                from .convert import record_llm_call
+                record_llm_call("extract", _extract_system, _extract_user, _raw, settings.openai_deployment)
+            except Exception:
+                pass
             _m = _re.search(r"\{.*\}", _raw, _re.S)
             if _m:
                 _data = _json.loads(_m.group())
@@ -468,6 +481,7 @@ def run_pipeline(
 
     import shutil
 
+    from .convert import llm_log as _llm_log
     report = PipelineReport(
         course=plan.course_title,
         model=settings.openai_deployment,
@@ -479,6 +493,7 @@ def run_pipeline(
         media=sorted(seen),
         issues=issues,
         retries=retries,
+        llm_log=_llm_log(),
     )
     # Assemble the deterministic extras: the Welcome module + its media + LAP doc.
     extra_files: dict[str, str] = {}

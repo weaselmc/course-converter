@@ -60,6 +60,7 @@
     <button class="tab active" data-panel="new" role="tab" aria-selected="true">New course</button>
     <button class="tab" data-panel="adjust" role="tab" aria-selected="false">Adjust existing</button>
     <button class="tab" data-panel="usage" role="tab" aria-selected="false">Usage &amp; courses</button>
+    <button class="tab" data-panel="archive" role="tab" aria-selected="false">Job archive</button>
     <button class="tab" data-panel="people" id="tab-people" role="tab" aria-selected="false" hidden>People</button>
   </nav>
 
@@ -299,6 +300,32 @@
           </table>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ JOB ARCHIVE (ANALYSIS) ══════════════ -->
+  <section class="panel" id="panel-archive">
+    <div class="card">
+      <h2>Job archive</h2>
+      <p class="hint">
+        Every run keeps its <strong>uploaded materials</strong>, the <strong>generated pages</strong>, and the
+        full <strong>LLM conversation</strong> (system + user + response for each call) so you can analyse
+        why the output looked the way it did. Pick a run to inspect or download it all.
+      </p>
+      <div class="row wrap">
+        <button class="btn" id="ar-refresh">Refresh</button>
+        <span id="ar-count" class="hint"></span>
+      </div>
+      <div class="tablewrap">
+        <table class="table" id="ar-table">
+          <thead><tr>
+            <th>Job</th><th>Course</th><th>Status</th><th>When</th>
+            <th>Inputs</th><th>Pages</th><th>LLM calls</th><th></th>
+          </tr></thead>
+          <tbody id="ar-body"></tbody>
+        </table>
+      </div>
+      <div id="ar-detail" class="card" style="margin-top:16px; display:none;"></div>
     </div>
   </section>
 

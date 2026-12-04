@@ -41,7 +41,7 @@ def _client() -> AzureOpenAI:
     )
 
 
-def _chat(system: str, user: str, max_tokens: int, json_mode: bool = False) -> str:
+def _chat(system: str, user: str, max_tokens: int, json_mode: bool = False, role: str = "") -> str:
     client = _client()
     kwargs: dict = dict(
         model=settings.openai_deployment,
@@ -55,7 +55,41 @@ def _chat(system: str, user: str, max_tokens: int, json_mode: bool = False) -> s
     if json_mode:
         kwargs["response_format"] = {"type": "json_object"}
     resp = client.chat.completions.create(**kwargs)
-    return resp.choices[0].message.content or ""
+    content = resp.choices[0].message.content or ""
+    if role:
+        record_llm_call(role, system, user, content, settings.openai_deployment)
+    return content
+
+
+# ── LLM call log (for analysis of what the pipeline sent / got back) ────────
+# Every model call is appended here (full system + user + response) so a job
+# archive can capture exactly what was prompted and what the model returned.
+# The deployer writes this to jobs/<id>/llm/calls.jsonl and bundles it in the
+# archive so operators can analyse and improve the prompts.
+from datetime import datetime, timezone
+
+LLM_LOG: list[dict] = []
+
+
+def record_llm_call(role: str, system: str, user: str, response: str, model: str = "") -> None:
+    LLM_LOG.append({
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "role": role,
+        "model": model,
+        "system_chars": len(system),
+        "user_chars": len(user),
+        "system": system,
+        "user": user,
+        "response": response,
+    })
+
+
+def clear_llm_log() -> None:
+    LLM_LOG.clear()
+
+
+def llm_log() -> list[dict]:
+    return LLM_LOG
 
 
 def _prompt(name: str) -> str:
@@ -138,7 +172,7 @@ def plan_course(
         f"SOURCE DOCUMENT DIGEST:\n{_source_digest(docs)}\n\n"
         "Produce the course plan JSON now."
     )
-    raw = _chat(system, user, settings.max_tokens_plan, json_mode=True)
+    raw = _chat(system, user, settings.max_tokens_plan, json_mode=True, role="plan")
     data = _extract_json(raw)
     plan = _plan_from_dict(data)
     return plan
@@ -295,7 +329,7 @@ def convert_page(
     attempts = settings.max_conversion_retries
     md = ""
     for attempt in range(1, attempts + 1):
-        md = _chat(system, user + last_issues, settings.max_tokens_page)
+        md = _chat(system, user + last_issues, settings.max_tokens_page, role="page")
         md = _fence_strip(md)
         issues = _page_issues(session, page, md)
         if not issues:

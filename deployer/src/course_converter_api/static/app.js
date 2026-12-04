@@ -293,6 +293,7 @@ document.querySelectorAll(".tab").forEach((btn) => {
     btn.setAttribute("aria-selected", "true");
     $("panel-" + btn.dataset.panel).classList.add("active");
     if (btn.dataset.panel === "usage") loadUsage();
+    if (btn.dataset.panel === "archive") loadArchive();
     if (btn.dataset.panel === "adjust") updateAjFromPkg();
     if (btn.dataset.panel === "people") loadPeople();
   });
@@ -861,6 +862,74 @@ async function loadUsage() {
 
 $("u-refresh").addEventListener("click", loadUsage);
 $("u-action").addEventListener("change", loadUsage);
+
+/* ── Job archive (analysis) ── */
+async function loadArchive() {
+  const tb = $("ar-body");
+  const box = $("ar-detail");
+  if (box) box.style.display = "none";
+  tb.innerHTML = `<tr><td colspan="8" class="muted">Loading runs…</td></tr>`;
+  try {
+    const r = await fetch("/api/v1/jobs", { headers: authHeaders() });
+    const j = await r.json();
+    const jobs = j.jobs || [];
+    $("ar-count").textContent = jobs.length ? jobs.length + " run(s) on server" : "";
+    if (!jobs.length) {
+      tb.innerHTML = `<tr><td colspan="8" class="muted">No runs archived yet. Runs appear here automatically after processing.</td></tr>`;
+      return;
+    }
+    tb.innerHTML = jobs.map((x) => `<tr style="cursor:pointer" onclick="showArchiveDetail('${esc(x.id)}')">
+      <td class="mono">${esc(x.id)}</td>
+      <td>${esc(x.course || "—")}</td>
+      <td><span class="pill ${x.status === "succeeded" ? "ok" : "warn"}">${esc(x.status || "?")}</span></td>
+      <td>${esc((x.generated_at || "").slice(0, 16).replace("T", " "))}</td>
+      <td>${x.materials.length}</td>
+      <td>${x.output.length}</td>
+      <td>${x.llm_calls}</td>
+      <td><a href="/api/v1/jobs/${encodeURIComponent(x.id)}/archive" class="btn small">↓ download</a></td>
+    </tr>`).join("");
+  } catch (e) {
+    tb.innerHTML = `<tr><td colspan="8" class="muted">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function showArchiveDetail(id) {
+  const box = $("ar-detail");
+  if (!box) return;
+  box.style.display = "block";
+  box.innerHTML = `<h3>Run ${esc(id)}</h3><p class="hint">Loading…</p>`;
+  try {
+    const r = await fetch("/api/v1/jobs/" + encodeURIComponent(id), { headers: authHeaders() });
+    const d = await r.json();
+    const m = d.meta || {};
+    const fileLink = (f) => `<li><a href="/api/v1/jobs/${encodeURIComponent(id)}/file/${encodeURIComponent(f.path)}">${esc(f.path)}</a> <span class="muted">(${f.size} B)</span></li>`;
+    box.innerHTML = `
+      <h3>Run ${esc(id)}</h3>
+      <p><strong>Course:</strong> ${esc(m.course || "—")} · <strong>Status:</strong> ${esc(m.status || "?")}
+         · <strong>Model:</strong> ${esc(m.model || "—")} · <strong>User:</strong> ${esc(m.user || "—")}</p>
+      ${m.issues?.length ? `<p><strong>Issues:</strong> ${esc(m.issues.join("; "))}</p>` : ""}
+      <p><strong>Duration:</strong> ${esc(m.created)} → ${esc(m.generated_at)}
+         <span class="muted">${m.log_tail?.length ? "· " + esc(m.log_tail[m.log_tail.length - 1]) : ""}</span></p>
+      <div class="grid2" style="gap:16px;">
+        <div>
+          <h4>Uploaded inputs</h4>
+          <ul>${(d.materials || []).map(fileLink).join("") || "<li class='muted'>none</li>"}</ul>
+          <h4>Generated pages</h4>
+          <ul>${(d.output || []).map(fileLink).join("") || "<li class='muted'>none</li>"}</ul>
+        </div>
+        <div>
+          <h4>LLM calls (${(d.llm || []).filter(f=>f.path.endsWith("calls.jsonl")).length})</h4>
+          <ul>${(d.llm || []).map(fileLink).join("") || "<li class='muted'>none</li>"}</ul>
+          <p><a class="btn" href="/api/v1/jobs/${encodeURIComponent(id)}/llm">View LLM conversation (JSON)</a></p>
+          <p><a class="btn" href="/api/v1/jobs/${encodeURIComponent(id)}/archive">↓ Download full archive (.zip)</a></p>
+        </div>
+      </div>`;
+  } catch (e) {
+    box.innerHTML = `<h3>Run ${esc(id)}</h3><p class="muted">${esc(e.message)}</p>`;
+  }
+}
+
+if ($("ar-refresh")) $("ar-refresh").addEventListener("click", loadArchive);
 
 /* ────────────────────── people (admin) ────────────────────── */
 

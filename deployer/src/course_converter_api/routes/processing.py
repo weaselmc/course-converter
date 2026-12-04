@@ -150,6 +150,7 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
     keep = Path("jobs") / job.id / "materials"
     reuse_dir = Path(input_dir) if input_dir else None
     tmp = Path(tempfile.mkdtemp(prefix="cc-materials-"))
+    report = None
     try:
         from processor.cli import run_pipeline
 
@@ -202,6 +203,13 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
             job.log(line)
         job.status = "failed"
     finally:
+        # Build the analysis archive (inputs + output + LLM logs + meta) BEFORE
+        # cleaning up the temp dir, so the operator can pull it back and study
+        # what the pipeline did — for good runs and failures alike.
+        try:
+            _build_job_archive(job, report)
+        except Exception as _ae:  # never let archiving break the job result
+            job.log(f"archive warning: {_ae}")
         audit.record(
             user=user,
             action="process",
@@ -219,14 +227,102 @@ def _run_process(job: Job, files: list[tuple[str, bytes]], context: str, user: s
         shutil.rmtree(Path("jobs") / job.id / "work", ignore_errors=True)
 
 
+def _build_job_archive(job: Job, report) -> None:
+    """Assemble jobs/<id>/archive.zip — everything needed to analyse a run:
+
+      inputs/   the uploaded source files (already at jobs/<id>/materials)
+      output/   the generated MD files + the course package ZIP
+      llm/      calls.jsonl — every model call (system + user + response)
+      meta.json course, status, files, issues, timestamps, model, context
+
+    Works for succeeded AND failed jobs (so failures can be studied too).
+    """
+    import io
+    import json
+    import shutil
+    import zipfile
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    jdir = Path("jobs") / job.id
+    jdir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Output: extract the package's MD files (and the ZIP itself).
+    out_dir = jdir / "output"
+    out_dir.mkdir(exist_ok=True)
+    pkg = jdir / "package.zip"
+    pkg_bytes = getattr(job, "_package_bytes", None)
+    if pkg_bytes:
+        with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as z:
+            for name in z.namelist():
+                if name.endswith(".md") and not name.endswith("/"):
+                    target = out_dir / name
+                    assert_within(out_dir, target)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(z.read(name))
+    elif pkg.exists():
+        with zipfile.ZipFile(pkg) as z:
+            for name in z.namelist():
+                if name.endswith(".md") and not name.endswith("/"):
+                    target = out_dir / name
+                    assert_within(out_dir, target)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(z.read(name))
+
+    # 2. LLM logs.
+    llm_dir = jdir / "llm"
+    llm_dir.mkdir(exist_ok=True)
+    calls = []
+    if report is not None and getattr(report, "llm_log", None):
+        calls = report.llm_log
+    with (llm_dir / "calls.jsonl").open("w", encoding="utf-8") as f:
+        for c in calls:
+            f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    with (llm_dir / "calls.json").open("w", encoding="utf-8") as f:
+        json.dump(calls, f, ensure_ascii=False, indent=2)
+
+    # 3. Meta.
+    meta = {
+        "job_id": job.id,
+        "status": job.status,
+        "created": job.created,
+        "course": job.detail.get("course", ""),
+        "files": job.detail.get("files", []),
+        "lap_file": job.detail.get("lap_file", ""),
+        "staff_photo": job.detail.get("staff_photo", ""),
+        "context": job.detail.get("course_hint", ""),
+        "user": job.detail.get("user", ""),
+        "model": getattr(report, "model", "") if report is not None else "",
+        "prompt_version": getattr(report, "prompt_version", "") if report is not None else "",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "issues": job.detail.get("issues", []),
+        "llm_call_count": len(calls),
+        "log_tail": list(job.logs)[-200:],
+    }
+    (jdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # 4. Bundle into archive.zip (materials + output + llm + meta).
+    archive = jdir / "archive.zip"
+    if archive.exists():
+        archive.unlink()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        for sub, arc_prefix in (("materials", "inputs"), ("output", "output"), ("llm", "llm")):
+            d = jdir / sub
+            if d.exists():
+                for p in sorted(d.rglob("*")):
+                    if p.is_file():
+                        z.write(p, f"{arc_prefix}/{p.relative_to(d)}")
+        (jdir / "meta.json").exists() and z.write(jdir / "meta.json", "meta.json")
+    job.detail["archive"] = str(archive)
+    job.log(f"[archive] {archive.name} ({archive.stat().st_size:,} bytes, {len(calls)} LLM calls)")
+
+
 @router.get("/{job_id}", dependencies=[Depends(require_auth)])
 def get_process(job_id: str) -> dict:
     job = store.get(job_id)
     if job is None or job.kind != "process":
         raise HTTPException(404, "job not found (or expired)")
     return job.snapshot(include_logs=True)
-
-
 @router.get("/{job_id}/package", dependencies=[Depends(require_auth)])
 def download_package(job_id: str) -> Response:
     job = store.get(job_id)

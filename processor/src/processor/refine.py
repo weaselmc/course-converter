@@ -203,7 +203,7 @@ def refine_page(
     refined = ""
     retries = 0
     for attempt in range(1, attempts + 1):
-        refined = _fence_strip(_chat(system, user + last_issues, settings.max_tokens_page))
+        refined = _fence_strip(_chat(system, user + last_issues, settings.max_tokens_page, role="refine"))
         issues = _page_issues_for(refined, filename, spec)
         if not issues:
             retries = attempt - 1
