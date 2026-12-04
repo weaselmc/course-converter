@@ -66,6 +66,7 @@ class SessionSpec:
     prerequisite: str = ""
     assignment_group: str = ""
     duration: str = ""
+    out_of_class: str = ""
     pages: list[PageSpec] = field(default_factory=list)
     notes: str = ""
 

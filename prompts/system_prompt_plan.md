@@ -29,6 +29,8 @@ Return **strict JSON only** — no markdown, no commentary — matching exactly 
       "code": "string — e.g. PPT_S01",
       "position": "integer — module position, sequential across sessions",
       "prerequisite": "string — exact title of the previous session, or \"\" for the first",
+      "duration": "string — session hours if the LAP gives them (e.g. \"3\"), else \"\"",
+      "out_of_class": "string — lab work done out of class hours + approx duration if the LAP/operator notes say so (e.g. \"labs out of class (~2 hrs)\"), else \"\"",
       "pages": [
         {
           "title": "string",

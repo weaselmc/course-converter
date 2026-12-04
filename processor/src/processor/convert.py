@@ -180,6 +180,8 @@ def _plan_from_dict(d: dict) -> CoursePlan:
                 code=s.get("code", ""),
                 position=int(s.get("position", 0)),
                 prerequisite=s.get("prerequisite", ""),
+                duration=s.get("duration", "") or s.get("hours", ""),
+                out_of_class=s.get("out_of_class", ""),
                 pages=pages,
                 notes=s.get("notes", ""),
             )

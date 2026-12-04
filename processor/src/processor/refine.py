@@ -222,6 +222,11 @@ def refine_page(
     # replace its directive block with the canonical one)
     refined = _force_directives(refined, spec)
 
+    # Deterministic cleanup: strip lecturer instructions, Blackboard→Canvas,
+    # and any unfilled placeholders the model may have reintroduced.
+    from .postprocess import clean_md
+    refined = clean_md(refined)
+
     # splice the refined page back, replacing the full span (directive + body),
     # with clean blank-line separation so the page stays import-safe
     before = md_text[:page.block_start].rstrip("\n")

@@ -56,6 +56,12 @@ def build_welcome(
     course_links: list[str] | None = None,
     learning_objectives: list[str] | None = None,
     mode_of_delivery: str = "",
+    assessment_schedule: list[dict] | None = None,
+    sessions_schedule: list[dict] | None = None,
+    campus: str = "",
+    lecturer_name: str = "",
+    lecturer_email: str = "",
+    lecturer_contact: str = "",
 ) -> tuple[str, list[str]]:
     """Build welcome.md. Returns (markdown, media_files_needed).
 
@@ -65,6 +71,10 @@ def build_welcome(
     learning_objectives: list of 3-8 short phrases (e.g. "Configure user
       permissions in Azure AD") — fills the "You will learn how to:" section.
     mode_of_delivery: e.g. "face-to-face, online" — fills the Mode of delivery line.
+    assessment_schedule: list of {name, due, weight} — fills the Assessment page.
+    sessions_schedule: list of {title, hours, out_of_class} — Home-page schedule table.
+    campus: delivery location string.
+    lecturer_name/email/contact: lecturer details for the Home + Lecturer Info pages.
     """
     tdir = Path(template_dir)
     units = units or []
@@ -126,8 +136,24 @@ def build_welcome(
                 body = body.replace("\\[Add links to training.gov unit/s\\]", link_list)
                 body = body.replace("[Add links to training.gov unit/s]", link_list)
 
-            # Append units + course links block just before "Course Navigation".
+            # Append delivery details + units + session schedule before "Course Navigation".
             inject = ""
+            # Delivery / lecturer block.
+            det = []
+            if delivery_period:
+                det.append(f"**Delivery period:** {delivery_period}")
+            if campus:
+                det.append(f"**Campus / Room:** {campus}")
+            if lecturer_name:
+                _lc = f"{lecturer_name}"
+                if lecturer_email:
+                    _lc += f" — [{lecturer_email}](mailto:{lecturer_email})"
+                if lecturer_contact:
+                    _lc += f" ({lecturer_contact})"
+                det.append(f"**Lecturer:** {_lc}")
+            if det:
+                inject += "\n" + "\n".join(det) + "\n"
+            # Units in this course.
             if units:
                 ul = "\n".join(
                     f"- **{u.get('code', '')}**: {u.get('name', '')}"
@@ -135,6 +161,22 @@ def build_welcome(
                     for u in units
                 )
                 inject += f"\n### Units in this course\n\n{ul}\n"
+            # Session schedule table (with out-of-class labs noted).
+            if sessions_schedule:
+                rows = []
+                for i, s in enumerate(sessions_schedule, 1):
+                    ooc = s.get("out_of_class") or "—"
+                    ooc_md = f"**{ooc}**" if ooc != "—" else "—"
+                    rows.append(f"| {i} | {s.get('hours', '3')} | {s.get('title', '')} | {ooc_md} |")
+                tbl = (
+                    "\n### Session schedule\n\n"
+                    "| Session | Hours | Topic | Out-of-class labs |\n"
+                    "|---|---|---|---|\n"
+                    + "\n".join(rows)
+                    + "\n\n> **Note:** Most labs are completed **out of class hours** — "
+                      "plan your time accordingly. See each session for the lab duration and submission instructions.\n"
+                )
+                inject += tbl
             if "## Course Navigation" in body:
                 body = body.replace("## Course Navigation", inject + "\n---\n\n## Course Navigation")
             elif inject:
@@ -146,12 +188,40 @@ def build_welcome(
             body = body.replace("\\[Add LAP Document Link here\\]", lap_link)
             body = body.replace("[Add LAP Document Link here]", lap_link)
 
+        # Assessment page: fill the schedule table from the LAP if available.
+        if spec["slug"] == "welcome-assessment-information" and assessment_schedule:
+            rows = [
+                f"| {a.get('name', '')} | {a.get('due', '')} | {a.get('weight', '')} |"
+                for a in assessment_schedule
+            ]
+            new_table = (
+                "| Assessment | Due date / week | Weight / pass mark |\n"
+                "|---|---|---|\n" + "\n".join(rows)
+            )
+            # Replace the placeholder table (header + [Assessment N] rows).
+            body = re.sub(
+                r"\|[^\n]*\|\n\|[-| ]*\|\n(\|[^\n]*\|\n?)+",
+                new_table,
+                body,
+                count=1,
+            )
+
         # Lecturer Info: swap the placeholder headshot for the staff photo.
         if spec["slug"] == "welcome-lecturer-information" and staff_photo:
             body = body.replace(
                 "media/lecturer-headshot-placeholder.png",
                 f"media/{staff_photo}",
             )
+
+        # Lecturer Info: fill the lecturer name / email / contact if we have them.
+        if spec["slug"] == "welcome-lecturer-information":
+            if lecturer_name:
+                body = body.replace(
+                    "Add a short bio and contact details for your lecturer here",
+                    f"**{lecturer_name}**"
+                    + (f"\n\nEmail: [{lecturer_email}](mailto:{lecturer_email})" if lecturer_email else "")
+                    + (f"\nContact: {lecturer_contact}" if lecturer_contact else ""),
+                )
 
         # Collect any media/ references for the package.
         for m in re.findall(r"media/([A-Za-z0-9._\-]+)", body):

@@ -52,12 +52,16 @@ def build_package(
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     buf = io.BytesIO()
+    # Deterministic cleanup of every page block so the packaged output is always
+    # student-ready (strip lecturer instructions, Blackboard→Canvas, placeholders),
+    # regardless of what the LLM emitted.
+    from .postprocess import clean_md
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for s in plan.sessions:
             blocks = pages_by_file.get(s.file)
             if blocks is None:
                 raise RuntimeError(f"no converted pages for {s.file}")
-            text = _module_block(s) + "\n\n" + "\n\n".join(blocks)
+            text = _module_block(s) + "\n\n" + "\n\n".join(clean_md(b) for b in blocks)
             z.writestr(s.file, text)
 
         # Deterministic extra files (e.g. the Welcome module).

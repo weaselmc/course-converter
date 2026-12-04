@@ -281,16 +281,40 @@ def run_pipeline(
     # Course further-reading links for the Welcome page (only external URLs).
     welcome_links = [u for u in context_urls if not u.startswith("http://localhost")]
 
+    # Deterministic cleanup pass (strip lecturer instructions, Blackboard→Canvas,
+    # remove unfilled placeholders) so the output is student-ready regardless of
+    # what the LLM emitted.
+    from .postprocess import clean_md
+
     # Extract learning objectives from the KADs (via LLM) for the Welcome Home page.
     learning_objectives: list[str] = []
     mode_of_delivery = ""
+    assessment_schedule: list[dict] = []
+    delivery_period = ""
+    campus = ""
+    lecturer_name = ""
+    lecturer_email = ""
+    lecturer_contact = ""
     try:
         from .convert import _client as _get_client
         import re as _re
-        # Gather a sample of KAD text (first 3000 chars of each doc, up to 4 docs).
+        # Gather a sample of text from the documents. SourceDoc exposes
+        # `.sections` (each a Section with `.text`) — prefer the LAP (the
+        # authoritative source) first, then the other KADs.
         sample_parts = []
-        for d in docs[:4]:
-            text = d.text[:3000] if hasattr(d, "text") else ""
+        def _doc_text(doc, limit):
+            parts = []
+            for s in getattr(doc, "sections", []):
+                t = getattr(s, "text", "") or ""
+                if t:
+                    parts.append(t)
+                if sum(len(p) for p in parts) >= limit:
+                    break
+            return "\n".join(parts)[:limit]
+        # LAP first (authoritative), then the rest.
+        ordered = [d for d in docs if d is lap] + [d for d in docs if d is not lap]
+        for d in ordered[:5]:
+            text = _doc_text(d, 3000)
             if text:
                 sample_parts.append(text)
         sample = "\n\n---\n\n".join(sample_parts)[:15000]
@@ -299,16 +323,22 @@ def run_pipeline(
             _resp = _c.chat.completions.create(
                 deployment=settings.openai_deployment,
                 messages=[
-                    {"role": "system", "content": "You extract learning objectives and delivery mode from VET course documents. Respond with valid JSON only."},
+                    {"role": "system", "content": "You extract structured course details from VET documents. Respond with valid JSON only."},
                     {"role": "user", "content": (
-                        f"From these course documents, extract:\n"
-                        f"1. 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
-                        f"2. The mode of delivery (e.g. 'face-to-face', 'online', 'blended', 'practical workshop') — pick the most accurate from the document.\n\n"
-                        f"Return JSON: {{\"objectives\": [\"...\", \"...\"], \"mode_of_delivery\": \"...\"}}\n\n"
+                        f"From these course documents, extract the following. Be accurate; if a field is not present, use an empty string or empty list.\n"
+                        f"1. objectives: 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
+                        f"2. mode_of_delivery: e.g. 'face-to-face, online, blended, practical workshop' — the most accurate from the document\n"
+                        f"3. assessment_schedule: list of {{name, due, weight}} for each assessment (name = assessment title, due = 'Week N' or a date, weight = '% or pass mark')\n"
+                        f"4. delivery_period: e.g. 'March–June 2027'\n"
+                        f"5. campus: delivery location / campus / room\n"
+                        f"6. lecturer_name: the lecturer/tutor name\n"
+                        f"7. lecturer_email: the lecturer email address (empty if none)\n"
+                        f"8. lecturer_contact: phone or other contact (empty if none)\n\n"
+                        f"Return JSON: {{\"objectives\":[\"...\"],\"mode_of_delivery\":\"...\",\"assessment_schedule\":[{{\"name\":\"...\",\"due\":\"...\",\"weight\":\"...\"}}],\"delivery_period\":\"...\",\"campus\":\"...\",\"lecturer_name\":\"...\",\"lecturer_email\":\"...\",\"lecturer_contact\":\"...\"}}\n\n"
                         f"Documents:\n{sample}"
                     )},
                 ],
-                max_tokens=500,
+                max_tokens=1200,
                 temperature=0.1,
             )
             import json as _json
@@ -318,22 +348,44 @@ def run_pipeline(
                 _data = _json.loads(_m.group())
                 learning_objectives = _data.get("objectives", [])[:8]
                 mode_of_delivery = _data.get("mode_of_delivery", "")
-                print(f"[welcome] extracted {len(learning_objectives)} objectives, mode={mode_of_delivery}", file=sys.stderr)
+                assessment_schedule = _data.get("assessment_schedule", [])[:10]
+                delivery_period = _data.get("delivery_period", "")
+                campus = _data.get("campus", "")
+                lecturer_name = _data.get("lecturer_name", "")
+                lecturer_email = _data.get("lecturer_email", "")
+                lecturer_contact = _data.get("lecturer_contact", "")
+                print(f"[welcome] extracted {len(learning_objectives)} objectives, {len(assessment_schedule)} assessments, mode={mode_of_delivery}", file=sys.stderr)
     except Exception as _e:
         print(f"[welcome] objective extraction skipped: {_e}", file=sys.stderr)
+
+    # Build the session schedule (from the plan) for the Welcome Home page.
+    sessions_schedule = []
+    for _s in sorted(plan.sessions, key=lambda x: int(x.position) if str(x.position).isdigit() else 99):
+        sessions_schedule.append({
+            "title": _s.title,
+            "hours": _s.duration or "3",
+            "out_of_class": _s.out_of_class or "",
+        })
 
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(
             template_dir=_tpl,
             course_title=plan.course_title,
             units=plan.units if hasattr(plan, "units") else [],
+            delivery_period=delivery_period,
             lap_filename=lap.filename,
             staff_photo=_photo,
             course_links=welcome_links,
             learning_objectives=learning_objectives,
             mode_of_delivery=mode_of_delivery,
+            assessment_schedule=assessment_schedule,
+            sessions_schedule=sessions_schedule,
+            campus=campus,
+            lecturer_name=lecturer_name,
+            lecturer_email=lecturer_email,
+            lecturer_contact=lecturer_contact,
         )
-        (workdir / "welcome.md").write_text(welcome_md, encoding="utf-8")
+        (workdir / "welcome.md").write_text(clean_md(welcome_md), encoding="utf-8")
         print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, photo={'yes' if _photo else 'placeholder'})", file=sys.stderr)
     else:
         print("[welcome] WARNING: templates/welcome/ not found — skipping welcome module", file=sys.stderr)
@@ -344,9 +396,10 @@ def run_pipeline(
         title = (s.title if s and s.title else fname.replace(".md", "").replace("-", " ").replace("_", " ").title())
         code = (s.code if s and s.code else "TBC")
         pos = (s.position if s and int(s.position) > 0 else idx)
+        _body = "\n\n".join(clean_md(b) for b in blocks)
         (workdir / fname).write_text(
             f"<!-- CANVAS_MODULE_START -->\nMODULE_TITLE: {title}\nMODULE_CODE: {code}\nMODULE_POSITION: {pos}\n<!-- CANVAS_MODULE_END -->\n\n"
-            + "\n\n".join(blocks),
+            + _body,
             encoding="utf-8",
         )
     media_dir = workdir / "media"

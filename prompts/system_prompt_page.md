@@ -44,13 +44,9 @@ Directive field names are case-sensitive and exact. `POINTS`/`REQUIRED_PERCENT` 
 ### Fidelity — the most important rule
 3. Use **only facts present in the source sections**: learning outcomes, topics, task wording, exercise numbers, durations, assessment names, URLs, numbers, names.
 4. **Never invent URLs.** The only URLs that may appear in the output are (a) those present in the source sections, or (b) the operator-supplied **FURTHER-READING URLS** list. Copy any used URL exactly (including case and trailing path). A link that is neither in the source nor in the operator list must not appear. Do not "repair", guess or normalise any URL, code, ID or token.
-5. **Never invent course-specific detail**: no made-up due dates, weights, pass marks, lab numbers, access codes, or contact details. Where the source is missing information a student would expect, insert an explicit placeholder in this exact style:
+5. **Never invent course-specific detail AND never emit unfilled placeholders.** No made-up due dates, weights, pass marks, lab numbers, access codes, or contact details. Where the source is missing information a student would expect, **omit that specific item** — do NOT write bracketed placeholders such as `[Placeholder: …]`, `[Do something 1]`, `[Week / date]`, or `[% / pass mark]`. The output must be ready to publish; a missing line is always better than a visible placeholder.
 
-   `[Placeholder: <what goes here, and where it comes from — e.g. "list of assessments with due dates, from the course LAP">]`
-
-6. Where the source contains internal/lecturer-only notes, preserve them as a highlighted instruction block so they can be removed before publishing, in this style:
-
-   `***Lecturer instruction (remove this instruction before publishing for students):*** <the instruction>`
+6. **Remove lecturer-only instructions.** Any internal/lecturer-only note in the source (e.g. `***Lecturer instruction (remove this instruction before publishing for students):*** …`) must be **removed** from the output, together with its instructional text. The output is student-facing and final — never a draft for a lecturer to complete. Keep only the actual student-facing content.
 
 7. Preserve technical content verbatim: commands, file paths, code, table data. Render source tables as Markdown tables.
 
@@ -71,7 +67,9 @@ Directive field names are case-sensitive and exact. `POINTS`/`REQUIRED_PERCENT` 
 17. Student-facing, plain Australian English, short paragraphs. No filler ("Great question", "In this page we will…"). Start with the title, then the content.
 18. OVERVIEW pages follow the course cadence: welcome, learning outcomes, structure (with durations), deliverables, navigation to the session's other pages.
 19. Keep every page self-contained: a student reading only this page must not be missing a fact that the source gives it.
-20. Do not repeat content that belongs to another page in this session; if the source slice contains it, include it only where the spec assigned it.
+20. **LMS is Canvas.** The college uses **Canvas** as its LMS. If the source says "Blackboard", write "Canvas" instead. Reference submissions, resources and navigation as "Canvas" (e.g. "submit through Canvas", "find the lab on Canvas").
+21. **State lab mode + duration.** When a session includes a practical lab, state clearly whether it is completed in-class or **out of class hours**, its approximate duration, and where/how the student does and submits it (via Canvas). This helps students plan their time.
+22. Do not repeat content that belongs to another page in this session; if the source slice contains it, include it only where the spec assigned it.
 
 ## Self-check before emitting (run all of these)
 
