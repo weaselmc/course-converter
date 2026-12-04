@@ -115,6 +115,7 @@ async def process(
             "course_hint": course_hint or "",
             "user": identity.upn,
         },
+        owner=email,
     )
     # Merge legacy fields into course_context if the new field is empty
     if not course_context:
@@ -301,6 +302,7 @@ def _build_job_archive(job: Job, report) -> None:
         "staff_photo": job.detail.get("staff_photo", ""),
         "context": job.detail.get("course_hint", ""),
         "user": job.detail.get("user", ""),
+        "owner": job.owner or job.detail.get("user", ""),
         "model": getattr(report, "model", "") if report is not None else "",
         "prompt_version": getattr(report, "prompt_version", "") if report is not None else "",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -411,6 +413,7 @@ async def rerun(req: ReRunRequest, identity: AuthContext = Depends(require_auth)
             "course_hint": req.context,
             "user": identity.upn,
         },
+        owner=prev.owner or email,
     )
     store.add(job)
     job.status = "running"

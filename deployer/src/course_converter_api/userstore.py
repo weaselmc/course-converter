@@ -95,17 +95,51 @@ def list_allowed() -> list[str]:
     return sorted(set(lst))
 
 
-def add_allowed(email: str) -> list[str]:
+def _blocked_path() -> str:
+    base = (settings.users_file or "").strip() or "data/users.json"
+    d = os.path.dirname(base)
+    return (d + "/users_blocked.json") if d else "users_blocked.json"
+
+
+def _read_blocked() -> list[str]:
+    p = _blocked_path()
+    if not os.path.isfile(p):
+        return []
+    try:
+        with open(p, encoding="utf-8") as f:
+            src = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return []
+    out = []
+    for item in src if isinstance(src, list) else []:
+        e = str(item).strip().lower()
+        if e:
+            out.append(e)
+    return sorted(set(out))
+
+
+def _write_blocked(emails: list[str]) -> None:
+    p = _blocked_path()
+    d = os.path.dirname(p)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(sorted(set(emails)), f, indent=2)
+    os.replace(tmp, p)
+
+
+def is_blocked(email: str) -> bool:
+    """A suspended account (removed by the admin) — cannot sign in."""
     e = (email or "").strip().lower()
-    with _lock:
-        lst = _read()
-        if e and e not in lst:
-            lst.append(e)
-        _write(lst)
-    return list_allowed()
+    if not e or (e == _admin()):
+        return False
+    return e in _read_blocked()
 
 
 def remove_allowed(email: str) -> list[str]:
+    """Suspend a user: drop from the allow-list + add to the blocked list so
+    they can't just re-register on their next sign-in."""
     e = (email or "").strip().lower()
     a = _admin()
     if a and e == a:
@@ -113,6 +147,37 @@ def remove_allowed(email: str) -> list[str]:
     with _lock:
         lst = [x for x in _read() if x != e]
         _write(lst)
+        blocked = [x for x in _read_blocked() if x != e]
+        if e:
+            blocked.append(e)
+        _write_blocked(blocked)
+    return list_allowed()
+
+
+def add_allowed(email: str) -> list[str]:
+    e = (email or "").strip().lower()
+    with _lock:
+        lst = _read()
+        if e and e not in lst:
+            lst.append(e)
+        _write(lst)
+        if e:
+            _write_blocked([x for x in _read_blocked() if x != e])
+    return list_allowed()
+
+
+def register(email: str) -> list[str]:
+    """Auto-register on first successful sign-in: add to the allow-list (and
+    clear any block). Idempotent."""
+    e = (email or "").strip().lower()
+    if not e:
+        return list_allowed()
+    with _lock:
+        lst = _read()
+        if e not in lst:
+            lst.append(e)
+        _write(lst)
+        _write_blocked([x for x in _read_blocked() if x != e])
     return list_allowed()
 
 

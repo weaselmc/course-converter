@@ -118,6 +118,80 @@ def _fetch_lab_reference(urls: list[str]) -> str:
     return "\n\n".join(parts)
 
 
+def _lap_authoritative_data(lap_file: str) -> dict | None:
+    """Parse the LAP's Word tables (deterministic) for the authoritative course
+    data: objectives (session topics), mode of delivery, assessment schedule,
+    session schedule, delivery period, and lecturer details.
+
+    Returns a dict, or None if the file isn't a .docx the parser can read.
+    Uses the vendored LAPDoc (tas-parser) — no LLM involved, so it's stable.
+    """
+    try:
+        from .lap_parse import LAPDoc
+    except Exception as _e:  # parser deps (lxml) missing, etc.
+        print(f"[lap-parser] unavailable: {_e}", file=sys.stderr)
+        return None
+    if not lap_file or not str(lap_file).lower().endswith(".docx"):
+        return None
+    try:
+        d = LAPDoc(lap_file).parse()
+    except Exception as _e:
+        print(f"[lap-parser] parse failed: {_e}", file=sys.stderr)
+        return None
+
+    sessions = d.sessions or []
+    objectives = [s["topic"].strip() for s in sessions if s.get("topic", "").strip()]
+
+    f2f = sum(s.get("faceToFaceHours", 0) or 0 for s in sessions)
+    ooc = sum(s.get("outOfClassStudyHours", 0) or 0 for s in sessions)
+    mode_parts = []
+    if f2f:
+        mode_parts.append("face-to-face")
+    if ooc:
+        mode_parts.append("out-of-class practical work")
+    mode = " + ".join(mode_parts)
+
+    assessments = []
+    for a in (d.assessments or []):
+        name = (a.get("assessmentTitle") or "").strip() or f"Assessment {a.get('assessmentNumber', '')}"
+        assessments.append({
+            "name": name,
+            "due": (f"Week {a['dueWeek']}" if a.get("dueWeek") else ""),
+            "weight": a.get("assessmentType", "") or "",
+        })
+
+    sessions_schedule = [
+        {
+            "title": (s.get("topic") or "").strip() or f"Session {s.get('sessionNumber', '')}",
+            "hours": (s.get("faceToFaceHours", 0) or 0),
+            "out_of_class": (s.get("outOfClassStudyHours", 0) or 0),
+        }
+        for s in sessions
+    ]
+
+    lap = d.lap or {}
+    delivery = ""
+    if lap.get("year"):
+        delivery = f"{lap['year']} Semester {lap.get('semester', '')}".replace("None", "").strip()
+
+    lect = (d.lecturers or [{}])[0]
+    result = {
+        "objectives": objectives[:10],
+        "mode": mode,
+        "assessments": assessments[:10],
+        "sessions": sessions_schedule,
+        "delivery": delivery,
+        "lecturer_name": lect.get("lecturerName", "") or "",
+        "lecturer_email": lect.get("email", "") or "",
+        "lecturer_contact": lect.get("phone", "") or lect.get("contact", "") or "",
+        "campus": lect.get("campus", "") or lect.get("room", "") or "",
+    }
+    got = sum(1 for k in ("objectives", "assessments", "lecturer_name", "delivery", "sessions") if result[k])
+    print(f"[lap-parser] {got}/5 fields: {len(objectives)} objectives, {len(assessments)} assessments, "
+          f"{len(sessions_schedule)} sessions, lecturer={result['lecturer_name'] or '—'}", file=sys.stderr)
+    return result
+
+
 def run_pipeline(
     input_path: str,
     output_zip: str,
@@ -301,84 +375,104 @@ def run_pipeline(
     lecturer_name = ""
     lecturer_email = ""
     lecturer_contact = ""
-    try:
-        from .convert import _client as _get_client
-        import re as _re
-        # Gather a sample of text from the documents. SourceDoc exposes
-        # `.sections` (each a Section with `.text`) — prefer the LAP (the
-        # authoritative source) first, then the other KADs.
-        sample_parts = []
-        def _doc_text(doc, limit):
-            parts = []
-            for s in getattr(doc, "sections", []):
-                t = getattr(s, "text", "") or ""
-                if t:
-                    parts.append(t)
-                if sum(len(p) for p in parts) >= limit:
-                    break
-            return "\n".join(parts)[:limit]
-        # LAP first (authoritative), then the rest.
-        ordered = [d for d in docs if d is lap] + [d for d in docs if d is not lap]
-        for d in ordered[:5]:
-            text = _doc_text(d, 3000)
-            if text:
-                sample_parts.append(text)
-        sample = "\n\n---\n\n".join(sample_parts)[:15000]
-        if sample:
-            _c = _get_client()
-            _extract_system = "You extract structured course details from VET documents. Respond with valid JSON only."
-            _extract_user = (
-                f"From these course documents, extract the following. Be accurate; if a field is not present, use an empty string or empty list.\n"
-                f"1. objectives: 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
-                f"2. mode_of_delivery: e.g. 'face-to-face, online, blended, practical workshop' — the most accurate from the document\n"
-                f"3. assessment_schedule: list of {{name, due, weight}} for each assessment (name = assessment title, due = 'Week N' or a date, weight = '% or pass mark')\n"
-                f"4. delivery_period: e.g. 'March–June 2027'\n"
-                f"5. campus: delivery location / campus / room\n"
-                f"6. lecturer_name: the lecturer/tutor name\n"
-                f"7. lecturer_email: the lecturer email address (empty if none)\n"
-                f"8. lecturer_contact: phone or other contact (empty if none)\n\n"
-                f"Return JSON: {{\"objectives\":[\"...\"],\"mode_of_delivery\":\"...\",\"assessment_schedule\":[{{\"name\":\"...\",\"due\":\"...\",\"weight\":\"...\"}}],\"delivery_period\":\"...\",\"campus\":\"...\",\"lecturer_name\":\"...\",\"lecturer_email\":\"...\",\"lecturer_contact\":\"...\"}}\n\n"
-                f"Documents:\n{sample}"
-            )
-            _resp = _c.chat.completions.create(
-                deployment=settings.openai_deployment,
-                messages=[
-                    {"role": "system", "content": _extract_system},
-                    {"role": "user", "content": _extract_user},
-                ],
-                max_tokens=1200,
-                temperature=0.1,
-            )
-            import json as _json
-            _raw = _resp.choices[0].message.content or ""
-            try:
-                from .convert import record_llm_call
-                record_llm_call("extract", _extract_system, _extract_user, _raw, settings.openai_deployment)
-            except Exception:
-                pass
-            _m = _re.search(r"\{.*\}", _raw, _re.S)
-            if _m:
-                _data = _json.loads(_m.group())
-                learning_objectives = _data.get("objectives", [])[:8]
-                mode_of_delivery = _data.get("mode_of_delivery", "")
-                assessment_schedule = _data.get("assessment_schedule", [])[:10]
-                delivery_period = _data.get("delivery_period", "")
-                campus = _data.get("campus", "")
-                lecturer_name = _data.get("lecturer_name", "")
-                lecturer_email = _data.get("lecturer_email", "")
-                lecturer_contact = _data.get("lecturer_contact", "")
-                print(f"[welcome] extracted {len(learning_objectives)} objectives, {len(assessment_schedule)} assessments, mode={mode_of_delivery}", file=sys.stderr)
-    except Exception as _e:
-        print(f"[welcome] objective extraction skipped: {_e}", file=sys.stderr)
+    # 1. PRIMARY — deterministic parse of the LAP's Word tables (authoritative).
+    _parser_sessions: list[dict] = []
+    lap_file = str(Path(input_path) / lap.filename)
+    _lap = _lap_authoritative_data(lap_file)
+    if _lap:
+        learning_objectives = _lap["objectives"]
+        mode_of_delivery = _lap["mode"]
+        assessment_schedule = _lap["assessments"]
+        delivery_period = _lap["delivery"]
+        campus = _lap["campus"]
+        lecturer_name = _lap["lecturer_name"]
+        lecturer_email = _lap["lecturer_email"]
+        lecturer_contact = _lap["lecturer_contact"]
+        _parser_sessions = _lap["sessions"]
 
-    # Build the session schedule (from the plan) for the Welcome Home page.
+    # 2. FALLBACK — LLM extraction, only for the fields the parser left empty.
+    if not (learning_objectives and assessment_schedule):
+        try:
+            from .convert import _client as _get_client
+            import re as _re
+            sample_parts = []
+            def _doc_text(doc, limit):
+                parts = []
+                for s in getattr(doc, "sections", []):
+                    t = getattr(s, "text", "") or ""
+                    if t:
+                        parts.append(t)
+                    if sum(len(p) for p in parts) >= limit:
+                        break
+                return "\n".join(parts)[:limit]
+            ordered = [d for d in docs if d is lap] + [d for d in docs if d is not lap]
+            for d in ordered[:5]:
+                text = _doc_text(d, 3000)
+                if text:
+                    sample_parts.append(text)
+            sample = "\n\n---\n\n".join(sample_parts)[:15000]
+            if sample:
+                _c = _get_client()
+                _extract_system = "You extract structured course details from VET documents. Respond with valid JSON only."
+                _extract_user = (
+                    f"From these course documents, extract the following. Be accurate; if a field is not present, use an empty string or empty list.\n"
+                    f"1. objectives: 4-8 short learning objective phrases (verb-first, e.g. 'Configure user permissions in Azure AD')\n"
+                    f"2. mode_of_delivery: e.g. 'face-to-face, online, blended, practical workshop' — the most accurate from the document\n"
+                    f"3. assessment_schedule: list of {{name, due, weight}} for each assessment (name = assessment title, due = 'Week N' or a date, weight = '% or pass mark')\n"
+                    f"4. delivery_period: e.g. 'March–June 2027'\n"
+                    f"5. campus: delivery location / campus / room\n"
+                    f"6. lecturer_name: the lecturer/tutor name\n"
+                    f"7. lecturer_email: the lecturer email address (empty if none)\n"
+                    f"8. lecturer_contact: phone or other contact (empty if none)\n\n"
+                    f"Return JSON: {{\"objectives\":[\"...\"],\"mode_of_delivery\":\"...\",\"assessment_schedule\":[{{\"name\":\"...\",\"due\":\"...\",\"weight\":\"...\"}}],\"delivery_period\":\"...\",\"campus\":\"...\",\"lecturer_name\":\"...\",\"lecturer_email\":\"...\",\"lecturer_contact\":\"...\"}}\n\n"
+                    f"Documents:\n{sample}"
+                )
+                _resp = _c.chat.completions.create(
+                    model=settings.openai_deployment,
+                    messages=[
+                        {"role": "system", "content": _extract_system},
+                        {"role": "user", "content": _extract_user},
+                    ],
+                    max_tokens=1200,
+                    temperature=0.1,
+                )
+                import json as _json
+                _raw = _resp.choices[0].message.content or ""
+                try:
+                    from .convert import record_llm_call
+                    record_llm_call("extract", _extract_system, _extract_user, _raw, settings.openai_deployment)
+                except Exception:
+                    pass
+                _m = _re.search(r"\{.*\}", _raw, _re.S)
+                if _m:
+                    _data = _json.loads(_m.group())
+                    learning_objectives = learning_objectives or _data.get("objectives", [])[:8]
+                    mode_of_delivery = mode_of_delivery or _data.get("mode_of_delivery", "")
+                    assessment_schedule = assessment_schedule or _data.get("assessment_schedule", [])[:10]
+                    delivery_period = delivery_period or _data.get("delivery_period", "")
+                    campus = campus or _data.get("campus", "")
+                    lecturer_name = lecturer_name or _data.get("lecturer_name", "")
+                    lecturer_email = lecturer_email or _data.get("lecturer_email", "")
+                    lecturer_contact = lecturer_contact or _data.get("lecturer_contact", "")
+                    print(f"[welcome] LLM fallback: {len(learning_objectives)} objectives, {len(assessment_schedule)} assessments, mode={mode_of_delivery}", file=sys.stderr)
+        except Exception as _e:
+            print(f"[welcome] LLM fallback skipped: {_e}", file=sys.stderr)
+
+    # Build the session schedule for the Welcome Home page.
+    # Prefer the LAP parser's sessions (real topic + hours); fall back to the plan.
     sessions_schedule = []
-    for _s in sorted(plan.sessions, key=lambda x: int(x.position) if str(x.position).isdigit() else 99):
-        sessions_schedule.append({
-            "title": _s.title,
-            "hours": _s.duration or "3",
-            "out_of_class": _s.out_of_class or "",
-        })
+    if _parser_sessions:
+        sessions_schedule = [
+            {"title": s["title"], "hours": s["hours"], "out_of_class": s["out_of_class"]}
+            for s in _parser_sessions
+        ]
+    else:
+        for _s in sorted(plan.sessions, key=lambda x: int(x.position) if str(x.position).isdigit() else 99):
+            sessions_schedule.append({
+                "title": _s.title,
+                "hours": _s.duration or "3",
+                "out_of_class": _s.out_of_class or "",
+            })
 
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(

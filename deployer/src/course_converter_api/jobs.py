@@ -33,6 +33,7 @@ class Job:
     package_name: str | None = None          # downloadable result, if any
     _package_bytes: bytes | None = field(default=None, repr=False)
     _cancel: threading.Event = field(default_factory=threading.Event)
+    owner: str = ""                          # signed-in email; jobs are private per user
 
     def log(self, line: str) -> None:
         self.logs.append(line.rstrip())
@@ -50,6 +51,7 @@ class Job:
             "updated": self.updated,
             "exit_code": self.exit_code,
             "detail": self.detail,
+            "owner": self.owner,
             "package_available": self._package_bytes is not None,
         }
         if include_logs:

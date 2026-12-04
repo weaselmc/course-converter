@@ -66,8 +66,8 @@ def _check_authorized(email: str) -> None:
         raise HTTPException(400, "enter a valid email address")
     if not _domain_ok(email):
         raise HTTPException(400, f"only @{(settings.login_allowed_domain)} addresses can sign in")
-    if not userstore.is_allowed(email):
-        raise HTTPException(403, "this account is not authorized to use the Course Converter")
+    if userstore.is_blocked(email):
+        raise HTTPException(403, "this account has been suspended — contact your course team")
 
 
 @router.post("/login/request")
@@ -124,6 +124,10 @@ def login_verify(body: VerifyBody, request: Request, response: Response) -> dict
             rec["attempts"] += 1
             raise HTTPException(401, "incorrect code")
         del _codes[email]  # single-use
+
+    # Proving they control the mailbox is the authorization — auto-register
+    # the account now so it's saved + they can sign in again (no pre-auth).
+    userstore.register(email)
 
     token = sessions.create_token(email, "")
     response.set_cookie(
