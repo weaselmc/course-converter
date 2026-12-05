@@ -70,7 +70,7 @@ def run_import(
     try:
         if st.dry_run:
             job.log("DRY_RUN=1 — validating command and package only; not contacting Canvas")
-            pages_dir = extract_package(archive_bytes, workdir / "pages")
+            pages_dir = extract_package(archive_bytes, workdir / "pages").resolve()
             job.log(f"package ok: {sorted(p.name for p in pages_dir.iterdir())}")
             job.detail["files"] = sorted(p.name for p in pages_dir.glob("*.md"))
             job.status = "succeeded"
@@ -84,7 +84,7 @@ def run_import(
             job.exit_code = 127
             return
 
-        pages_dir = extract_package(archive_bytes, workdir / "pages")
+        pages_dir = extract_package(archive_bytes, workdir / "pages").resolve()
         md_files = sorted(p.name for p in pages_dir.glob("*.md"))
         job.log(f"package extracted: {len(md_files)} md file(s): {md_files}")
 
