@@ -1,0 +1,98 @@
+# Build + deploy course-converter (App Service) on push to main.
+#
+# Mirrors the tas-parser workflow: build on the runner, then deploy with an
+# OIDC federated credential (azure/login@v2) — no password, no az device-code
+# login. Two differences from tas-parser:
+#   1. Target is an App Service (Web App), not a Function App -> `az webapp deploy`.
+#   2. The repo is a multi-package layout -> we build the flat App Service zip
+#      with make_deploy_zip.py (stdlib-only, no deps needed) before deploying.
+#
+# One-time setup (once): create a service principal + federated credential for
+# this repo (Azure portal: App Service -> Deployment Center -> GitHub Actions,
+# or `az ad app ... federated-credential create`), then set the three repo
+# secrets below:
+#   AZURE_CLIENT_ID        (the app / service-principal client id)
+#   AZURE_TENANT_ID        (the Entra tenant id)
+#   AZURE_SUBSCRIPTION_ID  (the subscription that holds rg-cc-dev)
+#
+name: Build and deploy course-converter (App Service)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  APP_NAME: course-converter-dev
+  RESOURCE_GROUP: rg-cc-dev
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # make_deploy_zip.py is stdlib-only (no pip installs needed) — it flattens
+      # deployer/src + processor/src into the flat App Service layout, writes
+      # app.py + requirements.txt, and zips it to dist/cc-app.zip.
+      - name: Build the App Service package
+        run: python make_deploy_zip.py
+
+      - name: Verify package
+        run: |
+          test -f dist/cc-app.zip
+          unzip -l dist/cc-app.zip | head -30
+          unzip -l dist/cc-app.zip | grep -E "app.py|requirements.txt|course_converter_api|processor" | head
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc-app
+          path: dist/cc-app.zip
+          retention-days: 1
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      id-token: "***"   # required for the federated (OIDC) azure/login
+      contents: read
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: cc-app
+
+      - name: Login to Azure (federated credential)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy to App Service
+        run: |
+          az webapp deploy \
+            --name "${APP_NAME}" \
+            --resource-group "${RESOURCE_GROUP}" \
+            --src-path dist/cc-app.zip \
+            --type zip
+
+      - name: Health check
+        run: |
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" https://${APP_NAME}.azurewebsites.net/readyz || true)
+            echo "readyz: $code (attempt $i)"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "health check did not return 200" && exit 1
