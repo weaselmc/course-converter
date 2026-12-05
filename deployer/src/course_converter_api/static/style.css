@@ -1,13 +1,13 @@
-/* course-converter UI — light, professional, TAFE palette. */
+/* course-converter UI — light, professional, TAFE red palette. */
 :root {
   --ink: #16232e;
   --muted: #5b6b79;
   --line: #dde5ec;
   --bg: #f2f5f8;
   --card: #ffffff;
-  --accent: #0b4f8a;
+  --accent: #c33839;
   --accent-ink: #ffffff;
-  --accent-soft: #e7f0f9;
+  --accent-soft: #f7e4e4;
   --ok: #1c7c43;
   --ok-soft: #e3f3ea;
   --bad: #b3372f;
@@ -29,23 +29,23 @@ body {
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
   gap: 16px; padding: 14px 22px;
-  background: #0a2e50; color: #fff;
+  background: #7a2223; color: #fff;
 }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-mark {
   display: grid; place-items: center; width: 40px; height: 40px;
-  border-radius: 10px; background: #1668b0; font-weight: 800; letter-spacing: .5px;
+  border-radius: 10px; background: #d24d4e; font-weight: 800; letter-spacing: .5px;
 }
 .topbar h1 { margin: 0; font-size: 17px; font-weight: 700; }
-.topbar .sub { margin: 0; font-size: 12px; color: #b9cde0; }
+.topbar .sub { margin: 0; font-size: 12px; color: #e6c9c9; }
 .userbox { display: flex; align-items: center; gap: 10px; }
 .user-chip {
-  background: #123c63; border: 1px solid #1d5589; color: #eaf2fa;
+  background: #6a1e1f; border: 1px solid #933031; color: #f7e8e8;
   padding: 6px 12px; border-radius: 999px; font-size: 13px; max-width: 320px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .user-chip.anon { background: #5d3a12; border-color: #8a6116; color: #f7e6c4; }
-.signout { color: #cfe0f0; font-size: 13px; text-decoration: none; }
+.signout { color: #e6c9c9; font-size: 13px; text-decoration: none; }
 .signout:hover { color: #fff; text-decoration: underline; }
 
 /* ── layout ── */
@@ -99,7 +99,7 @@ input.input:focus, select.input:focus, textarea:focus {
 .btn:hover { border-color: #b9c7d4; background: #f7fafc; }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.btn.primary:hover { background: #0d5ca0; }
+.btn.primary:hover { background: #a32d2e; }
 .btn.tiny { padding: 3px 10px; font-size: 12.5px; border-radius: 6px; }
 .btn.x, .filelist .x {
   border: 0; background: transparent; cursor: pointer; color: var(--muted);
@@ -232,8 +232,8 @@ body.locked footer.foot { display: none; }
   display: flex; align-items: center; justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(1200px 500px at 50% -10%, #123c63 0%, transparent 60%),
-    #0a2e50;
+    radial-gradient(1200px 500px at 50% -10%, #933031 0%, transparent 60%),
+    #7a2223;
 }
 .login-overlay[hidden] { display: none; }
 .login-card {
@@ -244,7 +244,7 @@ body.locked footer.foot { display: none; }
 }
 .login-card .brand-mark.big {
   width: 56px; height: 56px; font-size: 20px; margin: 0 auto 14px;
-  background: #1668b0;
+  background: #d24d4e;
 }
 .login-card h1 { margin: 0 0 6px; font-size: 20px; font-weight: 700; color: var(--ink); }
 .login-card .hint { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
