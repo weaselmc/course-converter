@@ -115,7 +115,7 @@ async def process(
             "course_hint": course_hint or "",
             "user": identity.upn,
         },
-        owner=email,
+        owner=identity.upn,
     )
     # Merge legacy fields into course_context if the new field is empty
     if not course_context:
