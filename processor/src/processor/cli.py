@@ -201,6 +201,7 @@ def run_pipeline(
     dry_plan: bool = False,
     lap_filename: str = "",
     staff_photo: str = "",
+    planner_name: str = "",
 ) -> PipelineReport:
     # Merge course_context into course_hint if provided (backwards compat)
     if course_context and not course_hint:
@@ -264,9 +265,18 @@ def run_pipeline(
     print(f"[lap] authoritative source: {lap.filename}", file=sys.stderr)
 
     if dry_plan:
-        from .convert import plan_course
-
-        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
+        if planner_name:
+            import importlib
+            mod = importlib.import_module(f".planner.data.{planner_name}", package=__package__)
+            fn = getattr(mod, planner_name, None)
+            if fn is None:
+                raise ValueError(f"planner '{planner_name}' has no callable with that name")
+            training_plan = fn()
+            from .planner.to_course_plan import training_plan_to_course_plan
+            plan = training_plan_to_course_plan(training_plan)
+        else:
+            from .convert import plan_course
+            plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
         print(f"[2/5] DRY PLAN (no conversion) — {len(plan.sessions)} session(s):", file=sys.stderr)
         for s in plan.sessions:
             print(f"      {s.file}: {s.title} (pos {s.position}) — {len(s.pages)} pages", file=sys.stderr)
@@ -277,7 +287,6 @@ def run_pipeline(
             prompt_version=f"{__version__}/{started}", started=started,
             finished=datetime.now(timezone.utc).isoformat(),
             docs=[d.filename for d in docs],
-            warnings=plan.warnings,
         )
 
     from .convert import plan_course, convert_page, PageConversionError
@@ -286,7 +295,19 @@ def run_pipeline(
     from .config import settings as st
 
     print("[2/5] planning course ...", file=sys.stderr)
-    plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
+    if planner_name:
+        # Load the TrainingPlan from the planner module + bridge to CoursePlan.
+        import importlib
+        mod = importlib.import_module(f".planner.data.{planner_name}", package=__package__)
+        fn = getattr(mod, planner_name, None)
+        if fn is None:
+            raise ValueError(f"planner '{planner_name}' has no callable with that name")
+        training_plan = fn()
+        from .planner.to_course_plan import training_plan_to_course_plan
+        plan = training_plan_to_course_plan(training_plan)
+        print(f"      [planner] {planner_name}: {len(plan.sessions)} sessions, {len(plan.units) if hasattr(plan, 'units') else 'n/a'} units", file=sys.stderr)
+    else:
+        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
     for w in plan.warnings:
         print(f"      warning: {w}", file=sys.stderr)
 
@@ -639,6 +660,7 @@ def main() -> None:
     ap.add_argument("--course-hint", default="", help="course title/shape hint for the planner")
     ap.add_argument("--course-urls", default="", help="further-reading URLs (newline/comma separated)")
     ap.add_argument("--dry-plan", action="store_true", help="stop after the course plan (no page conversion)")
+    ap.add_argument("--planner", default="", help="use a planner data module (e.g. 'industry_project') instead of LLM planning")
     args = ap.parse_args()
 
     try:
@@ -647,6 +669,7 @@ def main() -> None:
             course_hint=args.course_hint,
             course_urls=args.course_urls,
             dry_plan=args.dry_plan,
+            planner_name=args.planner,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
