@@ -330,8 +330,18 @@ def run_pipeline(
     retries = 0
 
     print(f"[3/5] converting {sum(len(s.pages) for s in plan.sessions)} pages ...", file=sys.stderr)
-    for s in plan.sessions:
+    from .session_md import build_session_md
+    for i, s in enumerate(plan.sessions):
         blocks = []
+        # When a planner is driving the course, generate session MD deterministically
+        # from the TrainingPlan (no LLM boilerplate, no welcome repetition).
+        if planner_name and training_plan is not None and i < len(training_plan.sessions):
+            tp_session = training_plan.sessions[i]
+            md = build_session_md(training_plan, tp_session, position=int(s.position))
+            blocks.append(md)
+            pages_by_file[s.file] = blocks
+            print(f"      {s.file} (deterministic)", file=sys.stderr)
+            continue
         for p in s.pages:
             md, n = convert_page(plan, s, p, docs, media_manifest,
                                 operator_notes=operator_notes, context_urls=context_urls,
@@ -369,10 +379,11 @@ def run_pipeline(
                 continue
         return None
     _tpl = _find_template_dir()
-    # Staff photo: prefer the explicitly-picked one (dedicated slot); otherwise
-    # detect a raster among the uploaded images so the Lecturer Info page can
-    # use the real photo when one was dropped in.
+    # Staff photo: prefer (1) the explicitly-picked one, (2) the planner's
+    # lecturer photo, (3) auto-detect a raster among the uploaded images.
     _photo = staff_photo or ""
+    if not _photo and planner_name and training_plan is not None:
+        _photo = getattr(training_plan.lecturer, "photo", "") or ""
     if not _photo:
         for d in docs:
             for i in d.images:
@@ -550,22 +561,26 @@ def run_pipeline(
 
     # The Welcome Lecturer Info page may reference the uploaded staff photo.
     # Copy it into the workdir media so the reference resolves + validates.
-    if staff_photo:
+    if _photo:
         _photo_src = None
-        for c in Path(input_path).iterdir():
-            if c.is_file() and c.name == staff_photo:
-                _photo_src = c
-                break
-        if _photo_src is None:
-            for c in Path(input_path).rglob("*"):
-                if c.is_file() and c.name == staff_photo:
+        _photo_candidates = [Path(input_path)]
+        _p_parent = Path(input_path).parent
+        for _sub in ("Pages/media", "media", "Pages"):
+            _c = _p_parent / _sub
+            if _c.exists():
+                _photo_candidates.append(_c)
+        for _dir in _photo_candidates:
+            for c in _dir.rglob("*"):
+                if c.is_file() and c.name == _photo:
                     _photo_src = c
                     break
-        if _photo_src is not None and staff_photo not in seen:
-            (media_dir / staff_photo).write_bytes(_photo_src.read_bytes())
-            seen.add(staff_photo)
+            if _photo_src:
+                break
+        if _photo_src is not None and _photo not in seen:
+            (media_dir / _photo).write_bytes(_photo_src.read_bytes())
+            seen.add(_photo)
         elif _photo_src is None:
-            print(f"[photo] WARNING: staff photo '{staff_photo}' not found in {input_path}", file=sys.stderr)
+            print(f"[photo] WARNING: staff photo '{_photo}' not found near {input_path}", file=sys.stderr)
 
     # The LAP page links to the uploaded LAP as a document — copy it into media/
     # under the slug 'LAP.docx' (no spaces) so the link resolves + validates.
@@ -632,19 +647,25 @@ def run_pipeline(
         if _lap_src is not None:
             # Save under a slug (no spaces) so the welcome.md media link resolves.
             extra_media["LAP.docx"] = _lap_src.read_bytes()
-    if staff_photo and staff_photo not in extra_media:
+    if _photo and _photo not in extra_media:
         _sp_src = None
-        for c in Path(input_path).iterdir():
-            if c.is_file() and c.name == staff_photo:
-                _sp_src = c
-                break
-        if _sp_src is None:
-            for c in Path(input_path).rglob("*"):
-                if c.is_file() and c.name == staff_photo:
+        _sp_candidates = [Path(input_path)]
+        # Also search sibling media folders (the staff photo often lives in
+        # Pages/media/ or media/ next to the KADs folder).
+        _parent = Path(input_path).parent
+        for _sub in ("Pages/media", "media", "Pages"):
+            _c = _parent / _sub
+            if _c.exists():
+                _sp_candidates.append(_c)
+        for _dir in _sp_candidates:
+            for c in _dir.rglob("*"):
+                if c.is_file() and c.name == _photo:
                     _sp_src = c
                     break
+            if _sp_src:
+                break
         if _sp_src is not None:
-            extra_media[staff_photo] = _sp_src.read_bytes()
+            extra_media[_photo] = _sp_src.read_bytes()
 
     out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict(),
                         extra_files=extra_files, extra_media=extra_media)

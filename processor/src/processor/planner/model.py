@@ -100,6 +100,7 @@ class Lecturer:
     email: str = ""
     contact_times: str = ""
     campus: str = ""
+    photo: str = ""                 # staff photo filename (e.g. "WorkProfile.png")
 
 
 @dataclass

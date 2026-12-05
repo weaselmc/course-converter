@@ -2030,6 +2030,22 @@ def import_file(md_file):
     quizzes = get_quizzes() if quiz_pages else []
     assignments = get_assignments() if assignment_pages else []
 
+    # --- Position-based page sync (replaces slug/title matching) ---
+    # The user wants each session page to REPLACE the item at its position,
+    # not insert a new one (which shifts the rest down). So we match desired
+    # regular pages to existing module items BY POSITION (index), update the
+    # body in place (same page URL), and only create a new page where there
+    # is no existing item at that position.
+    _regular_pages = sorted(
+        (p for p in pages if p["type"].strip().upper() not in ("QUIZ", "ASSIGNMENT")),
+        key=lambda p: p["order"],
+    )
+    _page_items = sorted(
+        (it for it in module_items if it["type"] == "Page"),
+        key=lambda it: it.get("position", 0),
+    )
+    _pos_index = {id(p): i for i, p in enumerate(_regular_pages)}
+
     for page in pages:
 
         print(
@@ -2173,99 +2189,49 @@ def import_file(md_file):
 
             continue
 
-        existing_page = find_page(
-            page["slug"],
-            page["title"],
-            existing_pages
-        )
+        # --- Position-based page sync ---
+        # Match this page to the existing module item at its position index.
+        # Update the body in place (same page URL) rather than creating a new
+        # page + inserting it (which would shift the rest down).
+        _idx = _pos_index.get(id(page), -1)
+        _existing_item = _page_items[_idx] if 0 <= _idx < len(_page_items) else None
+        proposed_body = markdown_to_canvas_html(page["content"])
 
-        if existing_page:
-            page_url = existing_page["url"]
+        if _existing_item:
+            page_url = _existing_item["page_url"]
             current_page = get_page(page_url)
-            proposed_body = markdown_to_canvas_html(
-                page["content"]
-            )
-
             if (current_page.get("body") or "").strip() != proposed_body.strip():
-                print(
-                    f"    Updating existing page "
-                    f"{page['title']}"
-                )
-                update_page(
-                    page_url,
-                    proposed_body
-                )
+                print(f"    Updating existing page {page['title']} (position {_idx + 1})")
+                update_page(page_url, proposed_body)
             else:
-                print(
-                    f"    No changes for "
-                    f"{page['title']}"
-                )
+                print(f"    No changes for {page['title']} (position {_idx + 1})")
+            if _existing_item.get("position") != page["order"]:
+                update_module_item(module_id, _existing_item["id"], page["order"])
+                _existing_item["position"] = page["order"]
         else:
-            page_url = create_page(
-                page["title"],
-                page["content"]
-            )
-            existing_pages.append(
-                {
-                    "title": page["title"],
-                    "url": page_url
-                }
-            )
+            page_url = create_page(page["title"], page["content"])
+            add_page_to_module(module_id, page_url, page["order"])
+            _new_item = {"type": "Page", "page_url": page_url, "position": page["order"]}
+            if _idx >= 0:
+                _page_items.insert(_idx, _new_item)
+            else:
+                _page_items.append(_new_item)
+            print(f"    Created new page {page['title']} (position {_idx + 1})")
 
-        if (
-            page.get("published", "").strip().lower() == "false"
-        ):
-            print(
-                f"    Keeping unpublished {page['title']}"
-            )
-            set_page_published(
-                page_url,
-                False
-            )
-            set_page_hidden(
-                page_url,
-                True
-            )
+        if page.get("published", "").strip().lower() == "false":
+            print(f"    Keeping unpublished {page['title']}")
+            set_page_published(page_url, False)
+            set_page_hidden(page_url, True)
 
         desired_page_urls.add(page_url)
 
-        existing_item = next(
-            (
-                item
-                for item in module_items
-                if item["type"] == "Page"
-                and item.get("page_url") == page_url
-            ),
-            None
-        )
-
-        if existing_item:
-            if existing_item["position"] != page["order"]:
-                update_module_item(
-                    module_id,
-                    existing_item["id"],
-                    page["order"]
-                )
-                existing_item["position"] = page["order"]
-        else:
-            add_page_to_module(
-                module_id,
-                page_url,
-                page["order"]
-            )
-            module_items.append(
-                {
-                    "type": "Page",
-                    "page_url": page_url,
-                    "position": page["order"]
-                }
-            )
-
-    known_quiz_ids = {
-        str(quiz["id"])
-        for quiz in quizzes
-    }
-
+    # --- Remove obsolete module items (beyond the desired count) ---
+    # Pages: any existing item beyond the desired regular-page count.
+    for _item in _page_items[len(_regular_pages):]:
+        print(f"  Removing obsolete module item {_item.get('title', _item.get('page_url', ''))}")
+        delete_module_item(module_id, _item["id"])
+    # Quizzes / assignments: any whose content_id is not in the desired set.
+    known_quiz_ids = {str(quiz["id"]) for quiz in quizzes}
     for item in module_items:
         content_id = str(item.get("content_id"))
         is_obsolete_quiz = (
@@ -2274,24 +2240,11 @@ def import_file(md_file):
             and content_id not in desired_quiz_ids
         )
         if (
-            (
-                item["type"] == "Page"
-                and item.get("page_url") not in desired_page_urls
-            )
-            or is_obsolete_quiz
-            or (
-                item["type"] == "Quiz"
-                and content_id not in desired_quiz_ids
-            )
+            is_obsolete_quiz
+            or (item["type"] == "Quiz" and content_id not in desired_quiz_ids)
         ):
-            print(
-                f"  Removing obsolete module item "
-                f"{item.get('title', item.get('page_url', item.get('content_id', '')))}"
-            )
-            delete_module_item(
-                module_id,
-                item["id"]
-            )
+            print(f"  Removing obsolete module item {item.get('title', item.get('content_id', ''))}")
+            delete_module_item(module_id, item["id"])
 
 ##############################################################################
 # MAIN

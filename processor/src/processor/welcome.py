@@ -206,22 +206,29 @@ def build_welcome(
                 count=1,
             )
 
-        # Lecturer Info: swap the placeholder headshot for the staff photo.
-        if spec["slug"] == "welcome-lecturer-information" and staff_photo:
-            body = body.replace(
-                "media/lecturer-headshot-placeholder.png",
-                f"media/{staff_photo}",
-            )
-
-        # Lecturer Info: fill the lecturer name / email / contact if we have them.
+        # Lecturer Info: replace ALL placeholder blocks with a single real block.
         if spec["slug"] == "welcome-lecturer-information":
-            if lecturer_name:
-                body = body.replace(
-                    "Add a short bio and contact details for your lecturer here",
-                    f"**{lecturer_name}**"
-                    + (f"\n\nEmail: [{lecturer_email}](mailto:{lecturer_email})" if lecturer_email else "")
-                    + (f"\nContact: {lecturer_contact}" if lecturer_contact else ""),
-                )
+            photo = f"media/{staff_photo}" if staff_photo else "media/lecturer-headshot-placeholder.png"
+            name = lecturer_name or "Lecturer"
+            email_line = f"\n\n**Email:** {lecturer_email}" if lecturer_email else ""
+            phone_line = f"\n\n**Phone:** {lecturer_contact}" if lecturer_contact else ""
+            new_block = (
+                f"### {name}\n\n"
+                f"![Lecturer]({photo})\n"
+                f"{email_line}{phone_line}\n"
+            )
+            # Match from the first "### " heading to the copyright notice (---).
+            # This captures all 6 placeholder blocks in one shot.
+            body = re.sub(
+                r"###.*?(?=\n---|\n©)",
+                new_block,
+                body,
+                count=1,
+                flags=re.S,
+            )
+            # Also remove the [Placeholder: ...] line + lecturer instruction.
+            body = re.sub(r"\\?\[Placeholder:.*?\]\\?\n", "", body)
+            body = re.sub(r"\*\*\*Lecturer instruction\*\*\*.*?\n\n", "", body, flags=re.S)
 
         # Collect any media/ references for the package.
         for m in re.findall(r"media/([A-Za-z0-9._\-]+)", body):

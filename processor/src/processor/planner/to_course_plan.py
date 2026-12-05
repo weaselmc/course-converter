@@ -104,7 +104,7 @@ def training_plan_to_course_plan(plan) -> CoursePlan:
 
         session = SessionSpec(
             file=f"session-{s.number}.md",
-            title=s.topic,
+            title=f"Session {s.number} — {s.topic}",
             code=course_code,
             position=i + 2,  # position 1 is reserved for Welcome
             prerequisite="",
