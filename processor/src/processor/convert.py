@@ -135,6 +135,7 @@ def plan_course(
     context_urls: list[str] | None = None,
     lab_reference: str = "",
     lap_filename: str = "",
+    lap_data: dict | None = None,
 ) -> CoursePlan:
     system = _prompt("system_prompt_plan.md")
 
@@ -162,14 +163,59 @@ def plan_course(
             + "\n"
         )
 
+    # AUTHORITATIVE LAP SKELETON — the deterministically-parsed structure from the
+    # Learning & Assessment Plan (session list, unit codes, assessments, lecturer,
+    # delivery period). This is the ground truth the plan must conform to: the
+    # session count, topics, order, unit codes and assessment schedule come from
+    # here, NOT from the LLM's inference. The LLM only fleshes out page structure.
+    lap_skeleton = ""
+    if lap_data:
+        _s = lap_data.get("sessions") or []
+        _u = lap_data.get("units") or []
+        _a = lap_data.get("assessments") or []
+        _lines = ["AUTHORITATIVE LAP SKELETON (parsed from the Learning & Assessment Plan — this is the ground truth. Conform to it exactly; do NOT invent a different session count, order, or unit code):"]
+        if _u:
+            _lines.append("UNIT CODES (use these EXACT codes in session `code` fields and any unit references — never invent or substitute a different code): " + ", ".join(_u))
+        if _s:
+            _lines.append(f"SESSION SCHEDULE ({len(_s)} sessions — produce exactly this many, in this order, with these topics):")
+            for i, ss in enumerate(_s, 1):
+                _dur = ss.get("hours") or ""
+                _ooc = ss.get("out_of_class") or ""
+                _line = f"  {i}. {ss.get('title','?')}"
+                if _dur:
+                    _line += f" ({_dur}h face-to-face)"
+                if _ooc:
+                    _line += f" (+{_ooc}h out of class)"
+                _lines.append(_line)
+        if _a:
+            _lines.append("ASSESSMENT SCHEDULE (assign these to the sessions that carry them — do not invent additional assessments):")
+            for a in _a:
+                _line = f"  - {a.get('name','Assessment')}"
+                if a.get("due"):
+                    _line += f" — {a['due']}"
+                if a.get("weight"):
+                    _line += f" ({a['weight']})"
+                _lines.append(_line)
+        if lap_data.get("delivery"):
+            _lines.append(f"DELIVERY PERIOD: {lap_data['delivery']}")
+        if lap_data.get("lecturer_name"):
+            _lines.append(f"LECTURER: {lap_data['lecturer_name']} {lap_data.get('lecturer_email','')}")
+        if lap_data.get("campus"):
+            _lines.append(f"CAMPUS: {lap_data['campus']}")
+        _lines.append("Rules for the skeleton: (1) The session count and topics above are FINAL — do not add, remove, or reorder sessions. (2) Unit codes above are FINAL — use them verbatim in `code` fields (e.g. if the unit is ICTNWK557 the code is like ICTNWK557_S01, never PPT_S01 or any other code). (3) If a session's source material is thin, still emit the session with a `notes` field describing the gap — do not drop it.")
+        lap_skeleton = "\n".join(_lines) + "\n\n"
+
     user = (
+        f"{lap_skeleton}"
         f"AUTHORITATIVE SOURCE: the Learning & Assessment Plan document, "
         f"'{lap_filename or '(see digest)'}'. Base the course title, units, cluster, "
-        f"delivery period and session schedule on it.\n\n"
+        f"delivery period and session schedule on it. If the AUTHORITATIVE LAP SKELETON above "
+        f"is present, it overrides your own inference — use its session count, topics, order, "
+        f"and unit codes exactly.\n\n"
         f"{notes_block}"
         f"{urls_block}"
         f"{lab_block}"
-        f"SOURCE DOCUMENT DIGEST:\n{_source_digest(docs)}\n\n"
+        f"SOURCE DOCUMENT DIGEST (supporting detail — the LAP skeleton above is still the ground truth for structure):\n{_source_digest(docs)}\n\n"
         "Produce the course plan JSON now."
     )
     raw = _chat(system, user, settings.max_tokens_plan, json_mode=True, role="plan")

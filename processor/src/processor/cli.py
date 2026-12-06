@@ -269,6 +269,39 @@ def run_pipeline(
         )
     print(f"[lap] authoritative source: {lap.filename}", file=sys.stderr)
 
+    # Parse the LAP structure (deterministic) BEFORE planning, so the LLM is
+    # grounded in the authoritative session list + unit codes + assessments.
+    # Without this, the LLM invents the session count and unit codes (the bug
+    # that produced 7 sessions with PPT_ codes for an ICTNWK557 course).
+    _lap_file = str(Path(input_path) / lap.filename)
+    _lap_data = _lap_authoritative_data(_lap_file) or {}
+    # Extract unit codes from the LAP + source docs — the LAPDoc parser doesn't
+    # pull them, but they sit in the "Unit Information" table (e.g. "ICTNWK557
+    # Configure and manage advanced virtual computing environments").
+    if not _lap_data.get("units"):
+        import re as _re
+        # TAFE unit codes: 3-7 letters + 3-5 digits (e.g. MSL40122, NWP30222,
+        # ICTNWK557, ICTCYS604). Require a following letter or word to reduce
+        # false positives from bare numbers/IDs.
+        _unit_re = _re.compile(r"\b([A-Z]{3,7}\d{3,5})\b")
+        _seen: set[str] = set()
+        _units: list[str] = []
+        # Prefer the LAP's own text (most authoritative) first, then other docs.
+        _ordered = [lap] + [d for d in docs if d is not lap]
+        for d in _ordered:
+            for s in getattr(d, "sections", []):
+                t = getattr(s, "text", "") or ""
+                for m in _unit_re.findall(t):
+                    if m not in _seen:
+                        _seen.add(m)
+                        _units.append(m)
+        if _units:
+            _lap_data["units"] = _units[:10]
+            print(f"[lap] unit codes: {_units[:10]}", file=sys.stderr)
+    print(f"[lap] structure for LLM: {len(_lap_data.get('sessions', []))} sessions, "
+          f"{len(_lap_data.get('units', []))} units, {len(_lap_data.get('assessments', []))} assessments",
+          file=sys.stderr)
+
     if dry_plan:
         if planner_name:
             import importlib
@@ -281,7 +314,7 @@ def run_pipeline(
             plan = training_plan_to_course_plan(training_plan)
         else:
             from .convert import plan_course
-            plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
+            plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data)
         print(f"[2/5] DRY PLAN (no conversion) — {len(plan.sessions)} session(s):", file=sys.stderr)
         for s in plan.sessions:
             print(f"      {s.file}: {s.title} (pos {s.position}) — {len(s.pages)} pages", file=sys.stderr)
@@ -312,7 +345,7 @@ def run_pipeline(
         plan = training_plan_to_course_plan(training_plan)
         print(f"      [planner] {planner_name}: {len(plan.sessions)} sessions, {len(plan.units) if hasattr(plan, 'units') else 'n/a'} units", file=sys.stderr)
     else:
-        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename)
+        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data)
     for w in plan.warnings:
         print(f"      warning: {w}", file=sys.stderr)
 
