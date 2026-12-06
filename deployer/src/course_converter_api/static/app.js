@@ -871,7 +871,7 @@ async function loadArchive() {
   if (box) box.style.display = "none";
   tb.innerHTML = `<tr><td colspan="9" class="muted">Loading runs…</td></tr>`;
   try {
-    const r = await fetch("/api/v1/jobs", { headers: authHeaders() });
+    const r = await fetch("/api/v1/jobs");
     const j = await r.json();
     const jobs = j.jobs || [];
     state.isAdmin = !!j.is_admin;
@@ -908,7 +908,7 @@ async function transferJob(id) {
   try {
     const r = await fetch(`/api/v1/jobs/${encodeURIComponent(id)}/transfer`, {
       method: "POST",
-      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ to: to.trim(), note: note.trim() }),
     });
     const d = await r.json();
@@ -926,7 +926,7 @@ async function showArchiveDetail(id) {
   box.style.display = "block";
   box.innerHTML = `<h3>Run ${esc(id)}</h3><p class="hint">Loading…</p>`;
   try {
-    const r = await fetch("/api/v1/jobs/" + encodeURIComponent(id), { headers: authHeaders() });
+    const r = await fetch("/api/v1/jobs/" + encodeURIComponent(id));
     const d = await r.json();
     const m = d.meta || {};
     const fileLink = (f) => `<li><a href="/api/v1/jobs/${encodeURIComponent(id)}/file/${encodeURIComponent(f.path)}">${esc(f.path)}</a> <span class="muted">(${f.size} B)</span></li>`;
