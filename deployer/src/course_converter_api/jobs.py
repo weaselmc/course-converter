@@ -99,3 +99,81 @@ class JobStore:
 
 
 store = JobStore()
+
+
+# ── On-disk job artifacts (survive the in-memory TTL / app sleep) ─────────────
+# _run_process writes each job's generated package + analysis archive under
+# jobs/<id>/ (package.zip, archive.zip, meta.json) and does NOT delete them —
+# only the scratch `work/` dir and temp materials are cleaned. Those files
+# outlive the in-memory Job (evicted after JOB_TTL_SECONDS / on app sleep), so
+# the download + history routes fall back to them. The root is env-configurable
+# (CC_JOBS_DIR) so the App Service can point it at a durable location.
+from pathlib import Path as _JobPath
+
+
+def jobs_root() -> _JobPath:
+    import os
+    root = os.environ.get("CC_JOBS_DIR") or "jobs"
+    p = _JobPath(root)
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def job_dir(job_id: str) -> _JobPath:
+    from .security import sanitize_filename
+    safe = sanitize_filename(job_id or "")
+    if not safe or safe in (".", ".."):
+        raise ValueError(f"bad job id: {job_id!r}")
+    return jobs_root() / safe
+
+
+def disk_job_meta(job_id: str) -> dict | None:
+    """Read jobs/<id>/meta.json (written on job finish). None if absent."""
+    import json
+    try:
+        p = job_dir(job_id) / "meta.json"
+        if not p.is_file():
+            return None
+        meta = json.loads(p.read_text(encoding="utf-8"))
+        meta["job_id"] = job_id
+        meta.setdefault("id", job_id)
+        meta["source"] = "disk"
+        return meta
+    except Exception:
+        return None
+
+
+def disk_package_bytes(job_id: str) -> bytes | None:
+    """Read jobs/<id>/package.zip from disk. None if absent."""
+    try:
+        p = job_dir(job_id) / "package.zip"
+        return p.read_bytes() if p.is_file() else None
+    except Exception:
+        return None
+
+
+def disk_list_jobs() -> list[dict]:
+    """Jobs found on disk (those with a meta.json), newest first. Used to
+    extend the in-memory history with finished jobs the store has evicted."""
+    import json
+    out: list[dict] = []
+    try:
+        for d in jobs_root().iterdir():
+            if not d.is_dir():
+                continue
+            meta_path = d / "meta.json"
+            if not meta_path.is_file():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {"id": d.name, "job_id": d.name, "source": "disk"}
+            meta.setdefault("id", d.name)
+            meta["job_id"] = d.name
+            meta["source"] = "disk"
+            meta["package_available"] = (d / "package.zip").is_file()
+            out.append(meta)
+    except Exception:
+        return out
+    out.sort(key=lambda m: m.get("created") or 0, reverse=True)
+    return out

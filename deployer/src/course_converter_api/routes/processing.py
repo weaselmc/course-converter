@@ -332,36 +332,88 @@ def _build_job_archive(job: Job, report) -> None:
 def get_process(job_id: str) -> dict:
     job = store.get(job_id)
     if job is None or job.kind != "process":
+        # Fall back to the on-disk meta (survives the in-memory TTL / app sleep).
+        from ..jobs import disk_job_meta
+        meta = disk_job_meta(job_id)
+        if meta is not None:
+            return meta
         raise HTTPException(404, "job not found (or expired)")
     return job.snapshot(include_logs=True)
 @router.get("/{job_id}/package", dependencies=[Depends(require_auth)])
 def download_package(job_id: str) -> Response:
+    """Download the generated course package. Serves the in-memory job's
+    package if present, else falls back to the on-disk jobs/<id>/package.zip
+    (which survives the in-memory TTL and an App Service sleep)."""
+    from ..jobs import disk_job_meta, disk_package_bytes
+
     job = store.get(job_id)
-    if job is None or job.kind != "process":
-        raise HTTPException(404, "job not found (or expired)")
-    if job.status != "succeeded" or job._package_bytes is None:  # type: ignore[attr-defined]
-        raise HTTPException(409, f"package not ready (status={job.status})")
-    return Response(
-        content=job._package_bytes,  # type: ignore[attr-defined]
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{job.package_name}"'},
-    )
+    if job is not None and job.kind == "process" and job.status == "succeeded":
+        pkg = getattr(job, "_package_bytes", None)
+        if pkg:
+            name = job.package_name or "course-package.zip"
+            return Response(
+                content=pkg,
+                media_type="application/zip",
+                headers={"Content-Disposition": f'attachment; filename="{name}"'},
+            )
+    # Fallback: the package persisted on disk at jobs/<id>/package.zip.
+    pkg = disk_package_bytes(job_id)
+    if pkg is not None:
+        meta = disk_job_meta(job_id) or {}
+        name = "course-package.zip"
+        if meta.get("course"):
+            from ..security import sanitize_filename
+            name = sanitize_filename(f"{meta['course']}-package.zip")
+        return Response(
+            content=pkg,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+    # Last resort: the durable copy in Blob storage (survives redeploys + the
+    # ephemeral app disk being wiped).
+    from .. import blobstore
+    pkg = blobstore.download_job_package(job_id)
+    if pkg is not None:
+        name = "course-package.zip"
+        meta = disk_job_meta(job_id) or {}
+        if meta.get("course"):
+            from ..security import sanitize_filename
+            name = sanitize_filename(f"{meta['course']}-package.zip")
+        return Response(
+            content=pkg,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+    meta = disk_job_meta(job_id)
+    if meta is None:
+        raise HTTPException(404, "job not found (or expired) and no on-disk package")
+    raise HTTPException(409, f"package not ready (status={meta.get('status')})")
 
 
 @router.get("/{job_id}/files/{name:path}", dependencies=[Depends(require_auth)])
 def get_package_file(job_id: str, name: str) -> Response:
-    """One file from the finished package (UI preview / adjust-existing loading)."""
+    """One file from the finished package (UI preview / adjust-existing loading).
+    Serves from the in-memory job's package, else the on-disk package.zip."""
     import io
     import zipfile
 
     job = store.get(job_id)
-    if job is None or job.kind != "process":
-        raise HTTPException(404, "job not found (or expired)")
-    if job.status != "succeeded" or job._package_bytes is None:  # type: ignore[attr-defined]
-        raise HTTPException(409, f"package not ready (status={job.status})")
+    pkg_bytes = None
+    if job is not None and job.kind == "process" and job.status == "succeeded":
+        pkg_bytes = getattr(job, "_package_bytes", None)
+    if pkg_bytes is None:
+        from ..jobs import disk_package_bytes
+        pkg_bytes = disk_package_bytes(job_id)
+    if pkg_bytes is None:
+        meta = None
+        from ..jobs import disk_job_meta
+        meta = disk_job_meta(job_id)
+        if meta is None:
+            raise HTTPException(404, "job not found (or expired) and no on-disk package")
+        raise HTTPException(409, f"package not ready (status={meta.get('status')})")
     safe = sanitize_filename(name)
     try:
-        with zipfile.ZipFile(io.BytesIO(job._package_bytes)) as z:  # type: ignore[attr-defined]
+        with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as z:
             data = z.read(safe)
     except KeyError:
         raise HTTPException(404, f"'{safe}' not in package") from None

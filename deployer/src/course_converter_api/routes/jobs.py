@@ -81,46 +81,82 @@ def _list_files(base: Path, prefix: str) -> list[dict]:
 
 @router.get("", dependencies=[Depends(require_auth)])
 def list_jobs(email: str = Depends(require_auth)) -> dict:
-    """List the job archives you own, newest first (admin sees all)."""
-    if not JOBS_ROOT.exists():
-        return {"jobs": [], "is_admin": is_admin((email or "").strip().lower())}
+    """List the job archives you own, newest first (admin sees all). Merges the
+    on-disk jobs with any durable Blob-backed jobs (whose local disk was wiped)."""
     admin = is_admin((email or "").strip().lower())
     jobs = []
-    for d in sorted(JOBS_ROOT.iterdir(), reverse=True):
-        if not d.is_dir():
-            continue
-        owner = _owner_of(d)
-        if not _can_view(email, owner):
-            continue
-        meta = {}
-        if (d / "meta.json").exists():
-            try:
-                meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-            except Exception:
-                meta = {}
-        has_archive = (d / "archive.zip").exists()
-        llm_calls = 0
-        llm_json = d / "llm" / "calls.json"
-        if llm_json.exists():
-            try:
-                llm_calls = len(json.loads(llm_json.read_text(encoding="utf-8")))
-            except Exception:
-                llm_calls = 0
-        jobs.append({
-            "id": d.name,
-            "status": meta.get("status", ""),
-            "course": meta.get("course", ""),
-            "created": meta.get("created", ""),
-            "generated_at": meta.get("generated_at", ""),
-            "model": meta.get("model", ""),
-            "user": meta.get("user", ""),
-            "owner": owner,
-            "materials": _list_files(d / "materials", "inputs"),
-            "output": _list_files(d / "output", "output"),
-            "llm_calls": llm_calls,
-            "has_archive": has_archive,
-            "archive_bytes": (d / "archive.zip").stat().st_size if has_archive else 0,
-        })
+    seen: set[str] = set()
+    if JOBS_ROOT.exists():
+        for d in sorted(JOBS_ROOT.iterdir(), reverse=True):
+            if not d.is_dir():
+                continue
+            owner = _owner_of(d)
+            if not _can_view(email, owner):
+                continue
+            meta = {}
+            if (d / "meta.json").exists():
+                try:
+                    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+                except Exception:
+                    meta = {}
+            has_archive = (d / "archive.zip").exists()
+            has_package = (d / "package.zip").exists()
+            llm_calls = 0
+            llm_json = d / "llm" / "calls.json"
+            if llm_json.exists():
+                try:
+                    llm_calls = len(json.loads(llm_json.read_text(encoding="utf-8")))
+                except Exception:
+                    llm_calls = 0
+            seen.add(d.name)
+            jobs.append({
+                "id": d.name,
+                "status": meta.get("status", ""),
+                "course": meta.get("course", ""),
+                "created": meta.get("created", ""),
+                "generated_at": meta.get("generated_at", ""),
+                "model": meta.get("model", ""),
+                "user": meta.get("user", ""),
+                "owner": owner,
+                "source": "disk",
+                "package_available": has_package,
+                "materials": _list_files(d / "materials", "inputs"),
+                "output": _list_files(d / "output", "output"),
+                "llm_calls": llm_calls,
+                "has_archive": has_archive,
+                "archive_bytes": (d / "archive.zip").stat().st_size if has_archive else 0,
+            })
+    # Merge durable Blob-backed jobs not already listed from disk.
+    try:
+        from .. import blobstore
+        for bj in blobstore.list_durable_jobs():
+            if bj["id"] in seen:
+                continue
+            if not _can_view(email, ""):  # blob jobs have no owner recorded
+                continue
+            seen.add(bj["id"])
+            jobs.append({
+                "id": bj["id"],
+                "status": "succeeded",
+                "course": "",
+                "created": bj.get("created", ""),
+                "generated_at": "",
+                "model": "",
+                "user": "",
+                "owner": "",
+                "source": "blob",
+                "package_available": True,
+                "materials": [],
+                "output": [],
+                "llm_calls": 0,
+                "has_archive": True,
+                "archive_bytes": 0,
+            })
+    except Exception:
+        pass
+    # Newest first (disk jobs use an epoch float; blob jobs an ISO string — sort
+    # by the created field best-effort).
+    jobs.sort(key=lambda j: str(j.get("created") or ""), reverse=True)
     return {"jobs": jobs, "is_admin": admin}
 
 
