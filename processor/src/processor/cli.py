@@ -36,9 +36,14 @@ def _extract_inputs(path: str | Path) -> list[SourceDoc]:
     ALLOWED = (".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx")
     p = Path(path)
     if p.is_dir():
+        # Recurse into subfolders (KADs are typically organised as
+        # 1. LAP / 2. Preass Val / 5. Assessments / ...), but skip Archive
+        # subfolders so we don't pick up stale versions.
+        _SKIP = {"archive", "archived", "2022", "2023"}
         files = sorted(
-            f for f in p.iterdir()
-            if f.suffix.lower() in ALLOWED
+            f for f in p.rglob("*")
+            if f.is_file() and f.suffix.lower() in ALLOWED
+            and not any(part.lower() in _SKIP for part in f.relative_to(p).parts)
         )
     elif p.suffix.lower() == ".zip":
         import zipfile
