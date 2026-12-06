@@ -336,8 +336,15 @@ def convert_page(
     context_urls: list[str] | None = None,
     lab_reference: str = "",
     lap_filename: str = "",
+    knowledge_repo=None,
 ) -> tuple[str, int]:
-    """Convert one page. Returns (md_block, retry_count). Raises on final failure."""
+    """Convert one page. Returns (md_block, retry_count). Raises on final failure.
+
+    `knowledge_repo` (optional) is a KnowledgeRepo over the course materials +
+    scraped URLs; when present, the most relevant chunks are retrieved for this
+    page and injected as ground truth so the content is context-specific rather
+    than written from a truncated digest.
+    """
     system = _prompt("system_prompt_page.md")
 
     sections = _resolve_sources(docs, page.source_refs)
@@ -346,6 +353,18 @@ def convert_page(
         + (("\nTABLE:\n" + _table_md(t)) if (t := s.tables[:1]) else "")
         for s in sections
     ) or "(no source material assigned — emit the page with honest placeholders)"
+
+    # Knowledge-repo retrieval: the most relevant chunks for THIS page's topic +
+    # the session's unit, so the LLM can ground on context-specific detail.
+    repo_block = ""
+    if knowledge_repo is not None:
+        try:
+            query = f"{page.title} {session.title}"
+            if session.code:
+                query += " " + session.code.replace("_S", " ").replace("_", " ")
+            repo_block = knowledge_repo.context_block(query, top_k=6, unit_filter=session.code or "")
+        except Exception:
+            repo_block = ""
 
     # Normalise context_urls to a list of URL strings
     urls: list[str] = []
@@ -398,6 +417,7 @@ def convert_page(
         + (f"REQUIRED_PERCENT: {page.required_percent}\n" if page.required_percent is not None else "")
         + (f"notes: {page.notes}\n" if page.notes else "")
         + "\n"
+        f"{repo_block}"
         f"SOURCE SECTIONS\n{src}\n\n"
         "Emit the single page block now."
     )

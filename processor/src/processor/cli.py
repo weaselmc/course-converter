@@ -367,6 +367,26 @@ def run_pipeline(
 
     print(f"[3/5] converting {sum(len(s.pages) for s in plan.sessions)} pages ...", file=sys.stderr)
     from .session_md import build_session_md
+
+    # --- Knowledge repository (RAG): ingest the learning materials + scrape the
+    # provided URLs in depth, so content generation retrieves context-specific
+    # detail instead of writing from a truncated digest.
+    from .knowledge_repo import build_repo
+    from .url_scrape import scrape_many
+    unit_by_doc = {d.filename: (_mc.units[0] if _mc.units else "") for d in docs}
+    _repo = build_repo(docs, unit_by_doc=unit_by_doc, name=plan.course_title or "course")
+    # Scrape the operator-supplied URLs (in depth) and fold them into the repo.
+    if context_urls:
+        _scraped = scrape_many(list(context_urls))
+        _ok = sum(1 for r in _scraped if r.ok)
+        for r in _scraped:
+            if r.ok and r.text:
+                _repo.add_text(r.text, source=r.url, heading=r.title, kind="url",
+                               unit_hint=(_mc.units[0] if _mc.units else ""))
+        print(f"[knowledge] repo: {_repo.stats()['chunks']} chunks; scraped {_ok}/{len(_scraped)} URLs", file=sys.stderr)
+    else:
+        print(f"[knowledge] repo: {_repo.stats()['chunks']} chunks (no URLs to scrape)", file=sys.stderr)
+
     for i, s in enumerate(plan.sessions):
         blocks = []
         # When a planner is driving the course, generate session MD deterministically
@@ -381,7 +401,8 @@ def run_pipeline(
         for p in s.pages:
             md, n = convert_page(plan, s, p, docs, media_manifest,
                                 operator_notes=operator_notes, context_urls=context_urls,
-                                lab_reference=lab_reference, lap_filename=lap.filename)
+                                lab_reference=lab_reference, lap_filename=lap.filename,
+                                knowledge_repo=_repo)
             retries += n
             blocks.append(md)
             print(f"      {s.file} #{p.order} [{p.type}] {p.title}  (retries: {n})", file=sys.stderr)
