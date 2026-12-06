@@ -116,6 +116,7 @@ class TrainingPlan:
     qualification: Qualification = field(default_factory=Qualification)
     units: list[Unit] = field(default_factory=list)
     lecturer: Lecturer = field(default_factory=Lecturer)
+    lecturers: list[Lecturer] = field(default_factory=list)  # multi-lecturer (canonical)
     resources: Resources = field(default_factory=Resources)
     assessments: list[AssessmentTask] = field(default_factory=list)
     sessions: list[Session] = field(default_factory=list)
@@ -125,6 +126,13 @@ class TrainingPlan:
     notes: list[str] = field(default_factory=list)
 
     # ---- convenience -------------------------------------------------------
+    def all_lecturers(self) -> list[Lecturer]:
+        """All lecturers (multi-lecturer aware). Falls back to the legacy
+        single ``lecturer`` field if only that was set."""
+        if self.lecturers:
+            return list(self.lecturers)
+        return [self.lecturer] if self.lecturer.name else []
+
     def unit_codes(self) -> list[str]:
         return [u.code for u in self.units if u.code]
 

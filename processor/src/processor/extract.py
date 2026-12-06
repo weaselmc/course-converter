@@ -53,8 +53,33 @@ def ingest(paths: list[str | Path]) -> list[SourceDoc]:
 
 # ── PDF: Azure AI Document Intelligence ─────────────────────────────────
 
+def _install_requests_shim() -> None:
+    """Patch around an azure-ai-documentintelligence (1.0.x) bug: it routes
+    its operation params (``name``, ``output_image_format``) into the
+    transport options, which the requests-based azure-core transport then
+    forwards to ``requests.Session.request(**kwargs)`` — where they raise
+    ``TypeError: Session.request() got an unexpected keyword argument``.
+
+    Drop the SDK-specific keys the HTTP client doesn't understand. Idempotent.
+    """
+    import requests
+
+    if getattr(requests.Session.request, "_cc_shimmed", False):
+        return
+    _orig = requests.Session.request
+
+    def _filtered(self, method, url, **kwargs):
+        for _bad in ("name", "output_image_format"):
+            kwargs.pop(_bad, None)
+        return _orig(self, method, url, **kwargs)
+
+    _filtered._cc_shimmed = True  # type: ignore[attr-defined]
+    requests.Session.request = _filtered  # type: ignore[assignment]
+
+
 def _extract_pdf(doc_id: str, name: str, raw: bytes) -> SourceDoc:
     settings.require_di()
+    _install_requests_shim()
     try:
         from azure.ai.documentintelligence import DocumentIntelligenceClient as _DIClient
     except ImportError:  # azure-ai-documentintelligence < 1.0.0 used the old name

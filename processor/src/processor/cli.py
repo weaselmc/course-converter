@@ -384,17 +384,16 @@ def run_pipeline(
                 continue
         return None
     _tpl = _find_template_dir()
-    # Staff photo: prefer (1) the explicitly-picked one, (2) the planner's
-    # lecturer photo, (3) auto-detect a raster among the uploaded images.
+    # Staff photo: use ONLY the standalone-provided photo — the explicitly
+    # uploaded one, or the first lecturer's declared photo. Do NOT auto-detect
+    # an image from the documents: that picks up logos/diagrams, not the
+    # lecturer's headshot. (If there are several lecturers, the photo is
+    # attributed to the first; the rest get the placeholder headshot.)
     _photo = staff_photo or ""
     if not _photo and planner_name and training_plan is not None:
-        _photo = getattr(training_plan.lecturer, "photo", "") or ""
-    if not _photo:
-        for d in docs:
-            for i in d.images:
-                ext = _P(i.suggested_name).suffix.lower()
-                if ext in (".jpg", ".jpeg", ".png", ".bmp") and not _photo:
-                    _photo = i.suggested_name
+        _lects = training_plan.all_lecturers()
+        if _lects:
+            _photo = getattr(_lects[0], "photo", "") or ""
     # Course further-reading links for the Welcome page (only external URLs).
     welcome_links = [u for u in context_urls if not u.startswith("http://localhost")]
 
@@ -511,6 +510,25 @@ def run_pipeline(
                 "out_of_class": _s.out_of_class or "",
             })
 
+    # Build the multi-lecturer list. The standalone-provided photo is attributed
+    # to the FIRST lecturer; the rest get the placeholder headshot.
+    _lecturers_list: list[dict] = []
+    if planner_name and training_plan is not None:
+        for _i, _lec in enumerate(training_plan.all_lecturers()):
+            _lecturers_list.append({
+                "name": _lec.name or "",
+                "email": _lec.email or "",
+                "contact": _lec.phone or _lec.contact_times or "",
+                "photo": _photo if _i == 0 else "",
+            })
+    if not _lecturers_list and (lecturer_name or lecturer_email):
+        _lecturers_list.append({
+            "name": lecturer_name or "Lecturer",
+            "email": lecturer_email or "",
+            "contact": lecturer_contact or "",
+            "photo": _photo,
+        })
+
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(
             template_dir=_tpl,
@@ -525,6 +543,7 @@ def run_pipeline(
             assessment_schedule=assessment_schedule,
             sessions_schedule=sessions_schedule,
             campus=campus,
+            lecturers=_lecturers_list,
             lecturer_name=lecturer_name,
             lecturer_email=lecturer_email,
             lecturer_contact=lecturer_contact,

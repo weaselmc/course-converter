@@ -62,6 +62,7 @@ def build_welcome(
     lecturer_name: str = "",
     lecturer_email: str = "",
     lecturer_contact: str = "",
+    lecturers: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
     """Build welcome.md. Returns (markdown, media_files_needed).
 
@@ -80,6 +81,18 @@ def build_welcome(
     units = units or []
     course_links = course_links or []
     media_needed: list[str] = []
+
+    # Normalise the lecturer list (multi-lecturer aware). If the caller passed
+    # an explicit list use it; otherwise fall back to the single lecturer fields.
+    # The standalone photo is attributed to the first lecturer; the rest use the
+    # placeholder headshot.
+    if lecturers:
+        _lects = list(lecturers)
+    elif lecturer_name or lecturer_email:
+        _lects = [{"name": lecturer_name or "Lecturer", "email": lecturer_email,
+                   "contact": lecturer_contact, "photo": staff_photo}]
+    else:
+        _lects = []
 
     # Build the training.gov / Microsoft Learn link block for the Home page.
     links_block = ""
@@ -144,13 +157,16 @@ def build_welcome(
                 det.append(f"**Delivery period:** {delivery_period}")
             if campus:
                 det.append(f"**Campus / Room:** {campus}")
-            if lecturer_name:
-                _lc = f"{lecturer_name}"
-                if lecturer_email:
-                    _lc += f" — [{lecturer_email}](mailto:{lecturer_email})"
-                if lecturer_contact:
-                    _lc += f" ({lecturer_contact})"
-                det.append(f"**Lecturer:** {_lc}")
+            if _lects:
+                _names = ", ".join((_lec.get("name") or "Lecturer") for _lec in _lects)
+                _primary = _lects[0]
+                _extra = ""
+                if _primary.get("email"):
+                    _extra += f" — [{_primary['email']}](mailto:{_primary['email']})"
+                if _primary.get("contact"):
+                    _extra += f" ({_primary['contact']})"
+                _label = "Lecturers" if len(_lects) > 1 else "Lecturer"
+                det.append(f"**{_label}:** {_names}{_extra}")
             if det:
                 inject += "\n" + "\n".join(det) + "\n"
             # Units in this course.
@@ -206,19 +222,24 @@ def build_welcome(
                 count=1,
             )
 
-        # Lecturer Info: replace ALL placeholder blocks with a single real block.
+        # Lecturer Info: one block per lecturer. The first uses the standalone
+        # photo (if provided); the rest use the placeholder headshot.
         if spec["slug"] == "welcome-lecturer-information":
-            photo = f"media/{staff_photo}" if staff_photo else "media/lecturer-headshot-placeholder.png"
-            name = lecturer_name or "Lecturer"
-            email_line = f"\n\n**Email:** {lecturer_email}" if lecturer_email else ""
-            phone_line = f"\n\n**Phone:** {lecturer_contact}" if lecturer_contact else ""
-            new_block = (
-                f"### {name}\n\n"
-                f"![Lecturer]({photo})\n"
-                f"{email_line}{phone_line}\n"
-            )
+            blocks = []
+            for _lec in _lects:
+                _name = _lec.get("name") or "Lecturer"
+                _photo = _lec.get("photo") or ""
+                _photo_src = f"media/{_photo}" if _photo else "media/lecturer-headshot-placeholder.png"
+                _email_line = f"\n\n**Email:** {_lec['email']}" if _lec.get("email") else ""
+                _phone_line = f"\n\n**Phone:** {_lec['contact']}" if _lec.get("contact") else ""
+                blocks.append(
+                    f"### {_name}\n\n"
+                    f"![Lecturer]({_photo_src})\n"
+                    f"{_email_line}{_phone_line}\n"
+                )
+            new_block = "".join(blocks)
             # Match from the first "### " heading to the copyright notice (---).
-            # This captures all 6 placeholder blocks in one shot.
+            # This captures all placeholder blocks in one shot.
             body = re.sub(
                 r"###.*?(?=\n---|\n©)",
                 new_block,
