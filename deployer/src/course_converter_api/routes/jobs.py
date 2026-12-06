@@ -23,11 +23,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from ..auth import is_admin, require_auth
+from ..jobs import jobs_root
 from ..security import assert_within, sanitize_filename
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 
-JOBS_ROOT = Path("jobs")
+# Single source of truth for the job-archive root (respects CC_JOBS_DIR),
+# shared with the download + history routes.
+JOBS_ROOT = jobs_root()
 
 
 def _owner_of(d: Path) -> str:
@@ -235,3 +238,148 @@ def job_file(job_id: str, name: str, email: str = Depends(require_auth)) -> Resp
     media = "text/plain; charset=utf-8" if rel.endswith((".md", ".json", ".jsonl", ".txt")) else "application/octet-stream"
     return Response(content=target.read_bytes(), media_type=media,
                     headers={"Content-Disposition": f'attachment; filename="{rel.split("/")[-1]}"'})
+
+
+# ── Admin: transfer a job to another person ───────────────────────────────────
+from pydantic import BaseModel
+import re as _re
+
+
+class TransferRequest(BaseModel):
+    to: str
+    note: str = ""
+
+
+def _valid_user_email(email: str) -> bool:
+    """A syntactically valid address on the allowed TAFE domain."""
+    from ..config import settings
+    dom = (settings.login_allowed_domain or "").strip().lower()
+    e = (email or "").strip().lower()
+    if not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+        return False
+    if dom:
+        return e.endswith("@" + dom)
+    return True
+
+
+def _repoint_blob_owner(job_id: str, new_owner: str, meta_extra: dict) -> bool:
+    """Best-effort: update the owner inside the durable blob's archive.zip
+    meta.json + re-upload (so a transferred job stays owned by the new person
+    even after the local disk is wiped). Returns True on success."""
+    try:
+        from .. import blobstore
+        container = blobstore._container()
+        data = blobstore.download_blob(container, f"{job_id}/archive.zip")
+        if data is None:
+            return False
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.namelist():
+                if item != "meta.json":
+                    zout.writestr(item, zin.read(item))
+                else:
+                    m = json.loads(zin.read(item).decode("utf-8"))
+                    m["owner"] = new_owner
+                    m["user"] = new_owner
+                    m.update(meta_extra)
+                    zout.writestr("meta.json", json.dumps(m, ensure_ascii=False, indent=2))
+        blobstore.upload_bytes(container, f"{job_id}/archive.zip", buf.getvalue(), "application/zip")
+        return True
+    except Exception:
+        return False
+
+
+@router.post("/{job_id}/transfer", dependencies=[Depends(require_auth)])
+def transfer_job(
+    job_id: str,
+    req: TransferRequest,
+    email: str = Depends(require_auth),
+) -> dict:
+    """Admin: re-attribute a job to another TAFE user. Updates the on-disk
+    meta.json (the source of truth for the History list + owner gate), the
+    live in-memory job if it's still around, and — best effort — the durable
+    blob's archive meta. The original owner is preserved for audit."""
+    from .. import audit
+    from ..config import settings
+    from ..jobs import store
+
+    if not is_admin((email or "").strip().lower()):
+        raise HTTPException(403, "only the admin can transfer a job")
+    new_owner = (req.to or "").strip()
+    if not _valid_user_email(new_owner):
+        raise HTTPException(422, f"'{req.to}' is not a valid {settings.login_allowed_domain} address")
+    if not userstore.is_allowed(new_owner):
+        raise HTTPException(422, f"'{new_owner}' is not on the sign-in allow-list — add them first (People tab)")
+    new_owner = new_owner.lower()
+
+    from datetime import datetime, timezone
+    now_iso = datetime.now(timezone.utc).isoformat()
+    meta_extra = {
+        "transferred_to": new_owner,
+        "transferred_by": (email or "").strip().lower(),
+        "transferred_at": now_iso,
+        "transfer_note": (req.note or "").strip(),
+    }
+
+    # 1. On-disk meta.json (primary source of truth).
+    safe = sanitize_filename(job_id)
+    d = JOBS_ROOT / safe
+    assert_within(JOBS_ROOT, d)
+    updated_disk = False
+    if (d / "meta.json").exists():
+        try:
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        except Exception:
+            meta = {}
+        original = meta.get("owner") or meta.get("user") or ""
+        meta_extra["transferred_from"] = original
+        meta["owner"] = new_owner
+        meta["user"] = new_owner
+        meta.update(meta_extra)
+        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        updated_disk = True
+    else:
+        meta_extra["transferred_from"] = ""
+
+    # 2. Live in-memory job (if still in the store) — keep its owner in sync.
+    job = store.get(job_id)
+    if job is not None:
+        job.owner = new_owner
+        job.detail["owner"] = new_owner
+
+    # 3. Durable blob (best effort) — so the transfer survives a disk wipe.
+    updated_blob = _repoint_blob_owner(job_id, new_owner, meta_extra)
+
+    # 4. Audit trail.
+    try:
+        audit.record(
+            user=(email or "").strip().lower(),
+            action="job_transfer",
+            course="",
+            files=[],
+            status="ok" if (updated_disk or updated_blob) else "no_job",
+            duration_ms=0,
+            job_id=job_id,
+            detail={
+                "from": meta_extra.get("transferred_from", ""),
+                "to": new_owner,
+                "note": meta_extra.get("transfer_note", ""),
+                "updated_disk": updated_disk,
+                "updated_blob": updated_blob,
+            },
+        )
+    except Exception:
+        pass
+
+    if not updated_disk and not updated_blob:
+        raise HTTPException(404, f"job '{job_id}' not found on disk or in Blob storage")
+    return {
+        "job_id": job_id,
+        "transferred_from": meta_extra.get("transferred_from", ""),
+        "transferred_to": new_owner,
+        "transferred_by": meta_extra.get("transferred_by", ""),
+        "updated_disk": updated_disk,
+        "updated_blob": updated_blob,
+    }

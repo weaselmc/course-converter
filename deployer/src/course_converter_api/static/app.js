@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   user: null,
+  isAdmin: false, // set from /api/v1/jobs is_admin (gates the transfer button)
   files: [],      // new-course uploads: {name, file}
   lapFile: null,  // dedicated LAP slot: File
   photoFile: null,// dedicated lecturer photo slot: File
@@ -868,28 +869,54 @@ async function loadArchive() {
   const tb = $("ar-body");
   const box = $("ar-detail");
   if (box) box.style.display = "none";
-  tb.innerHTML = `<tr><td colspan="8" class="muted">Loading runs…</td></tr>`;
+  tb.innerHTML = `<tr><td colspan="9" class="muted">Loading runs…</td></tr>`;
   try {
     const r = await fetch("/api/v1/jobs", { headers: authHeaders() });
     const j = await r.json();
     const jobs = j.jobs || [];
+    state.isAdmin = !!j.is_admin;
     $("ar-count").textContent = jobs.length ? jobs.length + " run(s) on server" : "";
     if (!jobs.length) {
-      tb.innerHTML = `<tr><td colspan="8" class="muted">No runs archived yet. Runs appear here automatically after processing.</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="9" class="muted">No runs archived yet. Runs appear here automatically after processing.</td></tr>`;
       return;
     }
-    tb.innerHTML = jobs.map((x) => `<tr style="cursor:pointer" onclick="showArchiveDetail('${esc(x.id)}')">
+    tb.innerHTML = jobs.map((x) => {
+      const transferBtn = state.isAdmin
+        ? `<button class="btn small" onclick="event.stopPropagation(); transferJob('${esc(x.id)}')">↪</button>`
+        : "";
+      return `<tr style="cursor:pointer" onclick="showArchiveDetail('${esc(x.id)}')">
       <td class="mono">${esc(x.id)}</td>
       <td>${esc(x.course || "—")}</td>
       <td><span class="pill ${x.status === "succeeded" ? "ok" : "warn"}">${esc(x.status || "?")}</span></td>
+      <td>${esc(x.owner || x.user || "—")}</td>
       <td>${esc((x.generated_at || "").slice(0, 16).replace("T", " "))}</td>
       <td>${x.materials.length}</td>
       <td>${x.output.length}</td>
       <td>${x.llm_calls}</td>
-      <td><a href="/api/v1/jobs/${encodeURIComponent(x.id)}/archive" class="btn small">↓ download</a></td>
-    </tr>`).join("");
+      <td><a href="/api/v1/jobs/${encodeURIComponent(x.id)}/archive" class="btn small" onclick="event.stopPropagation()">↓ download</a> ${transferBtn}</td>
+    </tr>`;
+    }).join("");
   } catch (e) {
-    tb.innerHTML = `<tr><td colspan="8" class="muted">${esc(e.message)}</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="9" class="muted">${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function transferJob(id) {
+  const to = prompt("Transfer this job to which TAFE email? (e.g. name@nmtafe.wa.edu.au)");
+  if (!to) return;
+  const note = prompt("Optional note for the audit log (reason for transfer):") || "";
+  try {
+    const r = await fetch(`/api/v1/jobs/${encodeURIComponent(id)}/transfer`, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({ to: to.trim(), note: note.trim() }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "transfer failed");
+    alert(`Transferred ${d.transferred_from || "job"} → ${d.transferred_to}\n(disk: ${d.updated_disk}, blob: ${d.updated_blob})`);
+    loadArchive();
+  } catch (e) {
+    alert("Transfer failed: " + e.message);
   }
 }
 
