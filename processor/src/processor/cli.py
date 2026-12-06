@@ -269,37 +269,35 @@ def run_pipeline(
         )
     print(f"[lap] authoritative source: {lap.filename}", file=sys.stderr)
 
-    # Parse the LAP structure (deterministic) BEFORE planning, so the LLM is
-    # grounded in the authoritative session list + unit codes + assessments.
-    # Without this, the LLM invents the session count and unit codes (the bug
-    # that produced 7 sessions with PPT_ codes for an ICTNWK557 course).
-    _lap_file = str(Path(input_path) / lap.filename)
-    _lap_data = _lap_authoritative_data(_lap_file) or {}
-    # Extract unit codes from the LAP + source docs — the LAPDoc parser doesn't
-    # pull them, but they sit in the "Unit Information" table (e.g. "ICTNWK557
-    # Configure and manage advanced virtual computing environments").
-    if not _lap_data.get("units"):
-        import re as _re
-        # TAFE unit codes: 3-7 letters + 3-5 digits (e.g. MSL40122, NWP30222,
-        # ICTNWK557, ICTCYS604). Require a following letter or word to reduce
-        # false positives from bare numbers/IDs.
-        _unit_re = _re.compile(r"\b([A-Z]{3,7}\d{3,5})\b")
-        _seen: set[str] = set()
-        _units: list[str] = []
-        # Prefer the LAP's own text (most authoritative) first, then other docs.
-        _ordered = [lap] + [d for d in docs if d is not lap]
-        for d in _ordered:
-            for s in getattr(d, "sections", []):
-                t = getattr(s, "text", "") or ""
-                for m in _unit_re.findall(t):
-                    if m not in _seen:
-                        _seen.add(m)
-                        _units.append(m)
-        if _units:
-            _lap_data["units"] = _units[:10]
-            print(f"[lap] unit codes: {_units[:10]}", file=sys.stderr)
-    print(f"[lap] structure for LLM: {len(_lap_data.get('sessions', []))} sessions, "
-          f"{len(_lap_data.get('units', []))} units, {len(_lap_data.get('assessments', []))} assessments",
+    # Parse ALL LAPS (deterministic) BEFORE planning, so the LLM is grounded in
+    # the authoritative session list + unit codes + assessments — including
+    # shifted/combined units when multiple LAPS are present (units moved between
+    # qualifications or two units delivered together). Without this the LLM
+    # invents the session count and unit codes (the bug that produced 7 sessions
+    # with PPT_ codes for an ICTNWK557 course).
+    from .lap_merge import build_merged, merged_to_skeleton_block
+    _mc = build_merged(docs, str(input_path))
+    _lap_skeleton = merged_to_skeleton_block(_mc)
+    # Keep a flat `lap_data` dict for the Welcome page + downstream consumers.
+    _lap_data = {
+        "sessions": _mc.sessions,
+        "units": _mc.units,
+        "assessments": _mc.assessments,
+        "delivery": _mc.delivery,
+        "lecturer_name": _mc.lecturers[0]["name"] if _mc.lecturers else "",
+        "lecturer_email": _mc.lecturers[0].get("email", "") if _mc.lecturers else "",
+        "campus": _mc.campuses[0] if _mc.campuses else "",
+        "shifted_units": _mc.shifted_units,
+        "combined_sessions": _mc.combined_sessions,
+        "notes": _mc.notes,
+        "is_multi_lap": _mc.is_multi_lap,
+    }
+    if _mc.is_multi_lap:
+        print(f"[lap] MULTI-LAP: {len(_mc.laps)} LAPS merged -> {len(_mc.sessions)} sessions", file=sys.stderr)
+        for su in _mc.shifted_units:
+            print(f"      shifted: {su['code']} ({su['from']} -> {su['to']})", file=sys.stderr)
+    print(f"[lap] structure for LLM: {len(_mc.sessions)} sessions, "
+          f"{len(_mc.units)} units, {len(_mc.assessments)} assessments",
           file=sys.stderr)
 
     if dry_plan:
@@ -314,7 +312,7 @@ def run_pipeline(
             plan = training_plan_to_course_plan(training_plan)
         else:
             from .convert import plan_course
-            plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data)
+            plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data, lap_skeleton=_lap_skeleton)
         print(f"[2/5] DRY PLAN (no conversion) — {len(plan.sessions)} session(s):", file=sys.stderr)
         for s in plan.sessions:
             print(f"      {s.file}: {s.title} (pos {s.position}) — {len(s.pages)} pages", file=sys.stderr)
@@ -345,7 +343,7 @@ def run_pipeline(
         plan = training_plan_to_course_plan(training_plan)
         print(f"      [planner] {planner_name}: {len(plan.sessions)} sessions, {len(plan.units) if hasattr(plan, 'units') else 'n/a'} units", file=sys.stderr)
     else:
-        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data)
+        plan = plan_course(docs, operator_notes, context_urls, lab_reference, lap.filename, lap_data=_lap_data, lap_skeleton=_lap_skeleton)
     for w in plan.warnings:
         print(f"      warning: {w}", file=sys.stderr)
 
@@ -436,28 +434,32 @@ def run_pipeline(
     from .postprocess import clean_md
 
     # Extract learning objectives from the KADs (via LLM) for the Welcome Home page.
+    # Seed from the MERGED LAP data first (authoritative for multi-LAP courses);
+    # the single-LAP parse below only fills the gaps the merge didn't cover.
     learning_objectives: list[str] = []
     mode_of_delivery = ""
-    assessment_schedule: list[dict] = []
-    delivery_period = ""
-    campus = ""
-    lecturer_name = ""
-    lecturer_email = ""
+    assessment_schedule: list[dict] = list(_lap_data.get("assessments") or [])
+    delivery_period = _lap_data.get("delivery") or ""
+    campus = _lap_data.get("campus") or ""
+    lecturer_name = _lap_data.get("lecturer_name") or ""
+    lecturer_email = _lap_data.get("lecturer_email") or ""
     lecturer_contact = ""
     # 1. PRIMARY — deterministic parse of the LAP's Word tables (authoritative).
-    _parser_sessions: list[dict] = []
+    # Objectives / mode / lecturer contact come from the primary LAP (the merge
+    # doesn't extract those); the session schedule comes from the MERGED data so
+    # multi-LAP courses show the full union of sessions on the Welcome Home page.
+    _parser_sessions: list[dict] = _lap_data.get("sessions") or []
     lap_file = str(Path(input_path) / lap.filename)
     _lap = _lap_authoritative_data(lap_file)
     if _lap:
         learning_objectives = _lap["objectives"]
         mode_of_delivery = _lap["mode"]
-        assessment_schedule = _lap["assessments"]
-        delivery_period = _lap["delivery"]
-        campus = _lap["campus"]
-        lecturer_name = _lap["lecturer_name"]
-        lecturer_email = _lap["lecturer_email"]
+        assessment_schedule = assessment_schedule or _lap["assessments"]
+        delivery_period = delivery_period or _lap["delivery"]
+        campus = campus or _lap["campus"]
+        lecturer_name = lecturer_name or _lap["lecturer_name"]
+        lecturer_email = lecturer_email or _lap["lecturer_email"]
         lecturer_contact = _lap["lecturer_contact"]
-        _parser_sessions = _lap["sessions"]
 
     # 2. FALLBACK — LLM extraction, only for the fields the parser left empty.
     if not (learning_objectives and assessment_schedule):

@@ -136,6 +136,7 @@ def plan_course(
     lab_reference: str = "",
     lap_filename: str = "",
     lap_data: dict | None = None,
+    lap_skeleton: str = "",
 ) -> CoursePlan:
     system = _prompt("system_prompt_plan.md")
 
@@ -163,55 +164,25 @@ def plan_course(
             + "\n"
         )
 
-    # AUTHORITATIVE LAP SKELETON — the deterministically-parsed structure from the
-    # Learning & Assessment Plan (session list, unit codes, assessments, lecturer,
-    # delivery period). This is the ground truth the plan must conform to: the
-    # session count, topics, order, unit codes and assessment schedule come from
-    # here, NOT from the LLM's inference. The LLM only fleshes out page structure.
-    lap_skeleton = ""
-    if lap_data:
-        _s = lap_data.get("sessions") or []
-        _u = lap_data.get("units") or []
-        _a = lap_data.get("assessments") or []
-        _lines = ["AUTHORITATIVE LAP SKELETON (parsed from the Learning & Assessment Plan — this is the ground truth. Conform to it exactly; do NOT invent a different session count, order, or unit code):"]
-        if _u:
-            _lines.append("UNIT CODES (use these EXACT codes in session `code` fields and any unit references — never invent or substitute a different code): " + ", ".join(_u))
-        if _s:
-            _lines.append(f"SESSION SCHEDULE ({len(_s)} sessions — produce exactly this many, in this order, with these topics):")
-            for i, ss in enumerate(_s, 1):
-                _dur = ss.get("hours") or ""
-                _ooc = ss.get("out_of_class") or ""
-                _line = f"  {i}. {ss.get('title','?')}"
-                if _dur:
-                    _line += f" ({_dur}h face-to-face)"
-                if _ooc:
-                    _line += f" (+{_ooc}h out of class)"
-                _lines.append(_line)
-        if _a:
-            _lines.append("ASSESSMENT SCHEDULE (assign these to the sessions that carry them — do not invent additional assessments):")
-            for a in _a:
-                _line = f"  - {a.get('name','Assessment')}"
-                if a.get("due"):
-                    _line += f" — {a['due']}"
-                if a.get("weight"):
-                    _line += f" ({a['weight']})"
-                _lines.append(_line)
-        if lap_data.get("delivery"):
-            _lines.append(f"DELIVERY PERIOD: {lap_data['delivery']}")
-        if lap_data.get("lecturer_name"):
-            _lines.append(f"LECTURER: {lap_data['lecturer_name']} {lap_data.get('lecturer_email','')}")
-        if lap_data.get("campus"):
-            _lines.append(f"CAMPUS: {lap_data['campus']}")
-        _lines.append("Rules for the skeleton: (1) The session count and topics above are FINAL — do not add, remove, or reorder sessions. (2) Unit codes above are FINAL — use them verbatim in `code` fields (e.g. if the unit is ICTNWK557 the code is like ICTNWK557_S01, never PPT_S01 or any other code). (3) If a session's source material is thin, still emit the session with a `notes` field describing the gap — do not drop it.")
-        lap_skeleton = "\n".join(_lines) + "\n\n"
+    # AUTHORITATIVE LAP SKELETON — the deterministically-parsed structure from
+    # the Learning & Assessment Plan(s) (session list, unit codes, assessments,
+    # shifted/combined units, lecturer, delivery period). This is the ground
+    # truth the plan must conform to. Prefer the pre-rendered `lap_skeleton`
+    # (from the multi-LAP merge); otherwise build it from `lap_data`.
+    if lap_skeleton:
+        skeleton = lap_skeleton
+    else:
+        skeleton = _skeleton_from_lap_data(lap_data)
 
     user = (
-        f"{lap_skeleton}"
-        f"AUTHORITATIVE SOURCE: the Learning & Assessment Plan document, "
+        f"{skeleton}"
+        f"AUTHORITATIVE SOURCE: the Learning & Assessment Plan document(s), "
         f"'{lap_filename or '(see digest)'}'. Base the course title, units, cluster, "
         f"delivery period and session schedule on it. If the AUTHORITATIVE LAP SKELETON above "
         f"is present, it overrides your own inference — use its session count, topics, order, "
-        f"and unit codes exactly.\n\n"
+        f"and unit codes exactly. If it lists SHIFTED/COMBINED UNITS, state them explicitly "
+        f"in the course description (they came from another qualification and are combined "
+        f"into this delivery).\n\n"
         f"{notes_block}"
         f"{urls_block}"
         f"{lab_block}"
@@ -222,6 +193,66 @@ def plan_course(
     data = _extract_json(raw)
     plan = _plan_from_dict(data)
     return plan
+
+
+def _skeleton_from_lap_data(lap_data: dict | None) -> str:
+    """Render a single-LAP `lap_data` dict as the AUTHORITATIVE skeleton block.
+    (The multi-LAP path pre-renders its own block via lap_merge and passes it
+    in as `lap_skeleton`.)"""
+    if not lap_data:
+        return ""
+    _s = lap_data.get("sessions") or []
+    _u = lap_data.get("units") or []
+    _a = lap_data.get("assessments") or []
+    _lines = [
+        "AUTHORITATIVE LAP SKELETON (parsed from the Learning & Assessment Plan — "
+        "this is the ground truth. Conform to it exactly; do NOT invent a different "
+        "session count, order, or unit code):"
+    ]
+    if _u:
+        _lines.append(
+            "UNIT CODES (use these EXACT codes in session `code` fields and any unit "
+            "references — never invent or substitute a different code): " + ", ".join(_u)
+        )
+    if _s:
+        _lines.append(
+            f"SESSION SCHEDULE ({len(_s)} sessions — produce exactly this many, "
+            "in this order, with these topics):"
+        )
+        for i, ss in enumerate(_s, 1):
+            _line = f"  {i}. {ss.get('title','?')}"
+            if ss.get("hours"):
+                _line += f" ({ss['hours']}h face-to-face)"
+            if ss.get("out_of_class"):
+                _line += f" (+{ss['out_of_class']}h out of class)"
+            _lines.append(_line)
+    if _a:
+        _lines.append(
+            "ASSESSMENT SCHEDULE (assign these to the sessions that carry them — "
+            "do not invent additional assessments):"
+        )
+        for a in _a:
+            _line = f"  - {a.get('name','Assessment')}"
+            if a.get("due"):
+                _line += f" — {a['due']}"
+            if a.get("weight"):
+                _line += f" ({a['weight']})"
+            _lines.append(_line)
+    if lap_data.get("delivery"):
+        _lines.append(f"DELIVERY PERIOD: {lap_data['delivery']}")
+    if lap_data.get("lecturer_name"):
+        _lines.append(f"LECTURER: {lap_data['lecturer_name']} {lap_data.get('lecturer_email','')}")
+    if lap_data.get("campus"):
+        _lines.append(f"CAMPUS: {lap_data['campus']}")
+    _lines.append(
+        "Rules for the skeleton: (1) The session count and topics above are FINAL — "
+        "do not add, remove, or reorder sessions. (2) Unit codes above are FINAL — "
+        "use them verbatim in `code` fields (e.g. if the unit is ICTNWK557 the code "
+        "is like ICTNWK557_S01, never PPT_S01 or any other code). (3) If a session's "
+        "source material is thin, still emit the session with a `notes` field "
+        "describing the gap — do not drop it."
+    )
+    return "\n".join(_lines) + "\n\n"
 
 
 def _extract_json(raw: str) -> dict:
