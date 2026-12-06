@@ -25,12 +25,26 @@ from fastapi.responses import Response
 from ..auth import is_admin, require_auth
 from ..jobs import jobs_root
 from ..security import assert_within, sanitize_filename
+from fastapi import Depends
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 
 # Single source of truth for the job-archive root (respects CC_JOBS_DIR),
 # shared with the download + history routes.
 JOBS_ROOT = jobs_root()
+
+
+def _upn(email) -> str:
+    """Normalise an auth identity (AuthContext or a bare string) to its email."""
+    if email is None:
+        return ""
+    return str(getattr(email, "upn", None) or email or "").strip().lower()
+
+
+def current_upn(email=Depends(require_auth)) -> str:
+    """FastAPI dependency: the caller's email as a plain string (the auth layer
+    returns an AuthContext; routes here want just the upn)."""
+    return _upn(email)
 
 
 def _owner_of(d: Path) -> str:
@@ -45,9 +59,9 @@ def _owner_of(d: Path) -> str:
     return ""
 
 
-def _can_view(email: str, owner: str) -> bool:
+def _can_view(email, owner: str) -> bool:
     """A user may view a job if it's theirs, or they are the admin."""
-    e = (email or "").strip().lower()
+    e = _upn(email)
     if is_admin(e):
         return True
     if not owner:
@@ -83,10 +97,10 @@ def _list_files(base: Path, prefix: str) -> list[dict]:
 
 
 @router.get("", dependencies=[Depends(require_auth)])
-def list_jobs(email: str = Depends(require_auth)) -> dict:
+def list_jobs(email: str = Depends(current_upn)) -> dict:
     """List the job archives you own, newest first (admin sees all). Merges the
     on-disk jobs with any durable Blob-backed jobs (whose local disk was wiped)."""
-    admin = is_admin((email or "").strip().lower())
+    admin = is_admin(_upn(email))
     jobs = []
     seen: set[str] = set()
     if JOBS_ROOT.exists():
@@ -164,7 +178,7 @@ def list_jobs(email: str = Depends(require_auth)) -> dict:
 
 
 @router.get("/{job_id}", dependencies=[Depends(require_auth)])
-def job_detail(job_id: str, email: str = Depends(require_auth)) -> dict:
+def job_detail(job_id: str, email: str = Depends(current_upn)) -> dict:
     d = _authorize(job_id, email)
     meta = {}
     if (d / "meta.json").exists():
@@ -183,7 +197,7 @@ def job_detail(job_id: str, email: str = Depends(require_auth)) -> dict:
 
 
 @router.get("/{job_id}/archive", dependencies=[Depends(require_auth)])
-def download_archive(job_id: str, email: str = Depends(require_auth)) -> Response:
+def download_archive(job_id: str, email: str = Depends(current_upn)) -> Response:
     d = _authorize(job_id, email)
     archive = d / "archive.zip"
     if not archive.exists():
@@ -196,7 +210,7 @@ def download_archive(job_id: str, email: str = Depends(require_auth)) -> Respons
 
 
 @router.get("/{job_id}/llm", dependencies=[Depends(require_auth)])
-def llm_log(job_id: str, email: str = Depends(require_auth), format: str = "json") -> Response:
+def llm_log(job_id: str, email: str = Depends(current_upn), format: str = "json") -> Response:
     """The full LLM call log. format=json (default) or jsonl."""
     d = _authorize(job_id, email)
     name = "calls.jsonl" if format == "jsonl" else "calls.json"
@@ -222,7 +236,7 @@ def _safe_relpath(name: str) -> str:
 
 
 @router.get("/{job_id}/file/{name:path}", dependencies=[Depends(require_auth)])
-def job_file(job_id: str, name: str, email: str = Depends(require_auth)) -> Response:
+def job_file(job_id: str, name: str, email: str = Depends(current_upn)) -> Response:
     """A single file from the job (inputs/<name> | output/<name> | llm/<name>).
 
     Note: the display name 'inputs/' maps to the on-disk 'materials/' dir."""
@@ -295,7 +309,7 @@ def _repoint_blob_owner(job_id: str, new_owner: str, meta_extra: dict) -> bool:
 def transfer_job(
     job_id: str,
     req: TransferRequest,
-    email: str = Depends(require_auth),
+    email: str = Depends(current_upn),
 ) -> dict:
     """Admin: re-attribute a job to another TAFE user. Updates the on-disk
     meta.json (the source of truth for the History list + owner gate), the
@@ -305,7 +319,7 @@ def transfer_job(
     from ..config import settings
     from ..jobs import store
 
-    if not is_admin((email or "").strip().lower()):
+    if not is_admin(_upn(email)):
         raise HTTPException(403, "only the admin can transfer a job")
     new_owner = (req.to or "").strip()
     if not _valid_user_email(new_owner):
@@ -318,7 +332,7 @@ def transfer_job(
     now_iso = datetime.now(timezone.utc).isoformat()
     meta_extra = {
         "transferred_to": new_owner,
-        "transferred_by": (email or "").strip().lower(),
+        "transferred_by": _upn(email),
         "transferred_at": now_iso,
         "transfer_note": (req.note or "").strip(),
     }
@@ -355,7 +369,7 @@ def transfer_job(
     # 4. Audit trail.
     try:
         audit.record(
-            user=(email or "").strip().lower(),
+            user=_upn(email),
             action="job_transfer",
             course="",
             files=[],
