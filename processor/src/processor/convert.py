@@ -435,7 +435,8 @@ def convert_page(
         # source can still produce a thin page.
         _body_words = len(_body_of(md).split())
         if _body_words < 120 and attempt < attempts:
-            issues = [ValidationIssue(rule="thin_page", message=f"page body is only {_body_words} words — expand it with learning objectives, content/topics and a practical activity (rule 23)")]
+            issues = [ValidationIssue(file=session.file, page=page.title,
+                rule="thin_page", message=f"page body is only {_body_words} words — expand it with learning objectives, content/topics and a practical activity (rule 23)")]
         if not issues:
             return md, attempt - 1
         lines = [f"- {i.rule}: {i.message}" for i in issues]
