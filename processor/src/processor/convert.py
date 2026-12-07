@@ -102,7 +102,7 @@ def detect_lap(docs: list[SourceDoc]) -> SourceDoc | None:
 
     Matches on filename first (most reliable), then on a strong content signal.
     """
-    name_re = re.compile(r"learning\s+and\s+assessment\s+plan|\blap\b|f122a14", re.I)
+    name_re = re.compile(r"learning[\s_]+and[\s_]+assessment[\s_]+plan|\blap\b|f122a14", re.I)
     for d in docs:
         if name_re.search(d.filename or ""):
             return d

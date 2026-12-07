@@ -59,7 +59,7 @@ class MergedCourse:
 
 
 def _name_re() -> re.Pattern:
-    return re.compile(r"learning\s+and\s+assessment\s+plan|\blap\b|f122a14", re.I)
+    return re.compile(r"learning[\s_]+and[\s_]+assessment[\s_]+plan|\blap\b|f122a14", re.I)
 
 
 def detect_all_laps(docs: list[SourceDoc]) -> list[SourceDoc]:

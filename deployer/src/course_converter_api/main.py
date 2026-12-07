@@ -11,9 +11,13 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+import logging
+
+log = logging.getLogger("cc.main")
 
 from . import __version__
 from .routes import admin, audit_routes, auth_routes, canvas, deployment, health, jobs, login, processing, refine
@@ -50,6 +54,20 @@ app.include_router(canvas.router)
 app.include_router(deployment.router)
 app.include_router(audit_routes.router)
 app.include_router(admin.router)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Return a JSON error (not the default HTML 500) + log the full traceback,
+    so the UI can show a useful message and the App Service log has the cause."""
+    import traceback as _tb
+    log.error("unhandled error on %s %s: %s: %s\n%s",
+              request.method, request.url.path, type(exc).__name__, exc,
+              "".join(_tb.format_exception(type(exc), exc, exc.__traceback__)))
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal error: {type(exc).__name__}: {exc}"},
+    )
 
 
 def _static_dir() -> Path | None:
