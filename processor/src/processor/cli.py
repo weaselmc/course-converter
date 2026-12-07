@@ -276,7 +276,7 @@ def run_pipeline(
     # invents the session count and unit codes (the bug that produced 7 sessions
     # with PPT_ codes for an ICTNWK557 course).
     from .lap_merge import build_merged, merged_to_skeleton_block
-    _mc = build_merged(docs, str(input_path))
+    _mc = build_merged(docs, str(input_path), designated_lap=lap.filename)
     _lap_skeleton = merged_to_skeleton_block(_mc)
     # Keep a flat `lap_data` dict for the Welcome page + downstream consumers.
     _lap_data = {

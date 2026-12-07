@@ -490,13 +490,41 @@ def merged_to_skeleton_block(mc: MergedCourse) -> str:
 def build_merged(
     docs: list[SourceDoc],
     input_path: str | None = None,
+    designated_lap: str | None = None,
 ) -> MergedCourse:
     """Convenience: detect all LAPS in `docs`, parse each, and merge.
 
     `input_path` (the upload dir) is used to locate each LAP's .docx for the
     deterministic parser.
+
+    `designated_lap` — if the user explicitly selected a LAP file (via the UI),
+    use it as the sole LAP and skip auto-detection. This is critical: the
+    filename regex in detect_all_laps() can pick the wrong files when the
+    upload contains multiple documents with similar names.
     """
-    laps = detect_all_laps(docs)
+    if designated_lap:
+        # User explicitly designated a LAP — use it, skip auto-detection.
+        lap_doc = next(
+            (d for d in docs if d.filename == designated_lap), None
+        )
+        if lap_doc is None:
+            lap_doc = next(
+                (d for d in docs if designated_lap.lower().endswith(d.filename.lower())),
+                None,
+            )
+        if lap_doc is None:
+            lap_doc = next(
+                (d for d in docs if d.filename.lower().endswith(designated_lap.lower())),
+                None,
+            )
+        if lap_doc:
+            laps = [lap_doc]
+            import sys
+            print(f"[lap-merge] using designated LAP: {lap_doc.filename}", file=sys.stderr)
+        else:
+            laps = detect_all_laps(docs)
+    else:
+        laps = detect_all_laps(docs)
     structures: list[LapStructure] = []
     for lap_doc in laps:
         lap_file = None
