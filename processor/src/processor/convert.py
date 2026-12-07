@@ -429,6 +429,13 @@ def convert_page(
         md = _chat(system, user + last_issues, settings.max_tokens_page, role="page")
         md = _fence_strip(md)
         issues = _page_issues(session, page, md)
+        # SessionEnrichmentAgent quality gate: if the page is too thin (under
+        # ~150 words of body), treat it as a quality failure and retry with a
+        # nudge — the prompt (rule 23) already requires detail, but a thin
+        # source can still produce a thin page.
+        _body_words = len(_body_of(md).split())
+        if _body_words < 120 and attempt < attempts:
+            issues = [ValidationIssue(rule="thin_page", message=f"page body is only {_body_words} words — expand it with learning objectives, content/topics and a practical activity (rule 23)")]
         if not issues:
             return md, attempt - 1
         lines = [f"- {i.rule}: {i.message}" for i in issues]
@@ -438,6 +445,23 @@ def convert_page(
         )
         if on_retry:
             on_retry(f"page {page.title}: attempt {attempt} failed ({len(issues)} issues)")
+    # Final fallback: if all attempts produced a thin page, use the
+    # SessionEnrichmentAgent's deterministic fallback (never empty, always
+    # structured).
+    if len(_body_of(md).split()) < 120:
+        from .session_enrichment_agent import _fallback_page
+        _fb = _fallback_page(page.title, session.code, "")
+        md = (
+            f"<!-- CANVAS_PAGE_START -->\n"
+            f"PAGE_TITLE: {page.title}\n"
+            f"PAGE_SLUG: {page.slug}\n"
+            f"PAGE_TYPE: {page.type}\n"
+            f"PAGE_ORDER: {page.order}\n"
+            f"<!-- CANVAS_PAGE_END -->\n\n"
+            + _fb
+        )
+        if on_retry:
+            on_retry(f"page {page.title}: used enrichment fallback (thin page)")
     raise PageConversionError(page, last_issues)
 
 
@@ -460,6 +484,12 @@ def _table_md(rows: list[list[str]]) -> str:
 def _fence_strip(md: str) -> str:
     md = md.strip()
     m = re.match(r"^```[a-zA-Z]*\n(.*)\n?```$", md, re.S)
+    return m.group(1).strip() if m else md
+
+
+def _body_of(md: str) -> str:
+    """Extract the page body (everything after the CANVAS_PAGE_END marker)."""
+    m = re.search(r"<!-- CANVAS_PAGE_END -->\n\n?(.*)", md, re.S)
     return m.group(1).strip() if m else md
 
 

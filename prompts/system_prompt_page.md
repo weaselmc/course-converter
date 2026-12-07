@@ -70,6 +70,7 @@ Directive field names are case-sensitive and exact. `POINTS`/`REQUIRED_PERCENT` 
 20. **LMS is Canvas.** The college uses **Canvas** as its LMS. If the source says "Blackboard", write "Canvas" instead. Reference submissions, resources and navigation as "Canvas" (e.g. "submit through Canvas", "find the lab on Canvas").
 21. **State lab mode + duration.** When a session includes a practical lab, state clearly whether it is completed in-class or **out of class hours**, its approximate duration, and where/how the student does and submits it (via Canvas). This helps students plan their time.
 22. Do not repeat content that belongs to another page in this session; if the source slice contains it, include it only where the spec assigned it.
+23. **Every MODULE / OVERVIEW page MUST be detailed — never a one- or two-line summary.** The body must contain at minimum: (a) a 2-3 sentence description of what the student will do in this session; (b) a `### Learning objectives` section (bullet the objectives from the source or the plan); (c) a `### Content and topics` section (bullet the main topics, each with one line of detail from the source/evidence); (d) a `### Practical activity` section (describe the hands-on task, grounded in the source). If the source is genuinely thin, still produce all four sections — derive the objectives from the unit's stated outcomes and keep the activity generic but specific to the topic. A page under ~150 words is a quality failure.
 
 ## Self-check before emitting (run all of these)
 
