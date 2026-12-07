@@ -509,7 +509,7 @@ class LAPDoc:
 
         return (
             "session" in text
-            and "topic" in text
+            and ("topic" in text or "element" in text)
             and "learning resources" in text
         )
 
