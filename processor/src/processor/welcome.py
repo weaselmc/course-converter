@@ -64,6 +64,7 @@ def build_welcome(
     lecturer_contact: str = "",
     lecturers: list[dict] | None = None,
     course_description: str = "",
+    assessment_page: str = "",
 ) -> tuple[str, list[str]]:
     """Build welcome.md. Returns (markdown, media_files_needed).
 
@@ -205,23 +206,26 @@ def build_welcome(
             body = body.replace("\\[Add LAP Document Link here\\]", lap_link)
             body = body.replace("[Add LAP Document Link here]", lap_link)
 
-        # Assessment page: fill the schedule table from the LAP if available.
-        if spec["slug"] == "welcome-assessment-information" and assessment_schedule:
-            rows = [
-                f"| {a.get('name', '')} | {a.get('due', '')} | {a.get('weight', '')} |"
-                for a in assessment_schedule
-            ]
-            new_table = (
-                "| Assessment | Due date / week | Weight / pass mark |\n"
-                "|---|---|---|\n" + "\n".join(rows)
-            )
-            # Replace the placeholder table (header + [Assessment N] rows).
-            body = re.sub(
-                r"\|[^\n]*\|\n\|[-| ]*\|\n(\|[^\n]*\|\n?)+",
-                new_table,
-                body,
-                count=1,
-            )
+        # Assessment page: use the AssessmentAgent's generated page when
+        # provided; otherwise fall back to the template + schedule table.
+        if spec["slug"] == "welcome-assessment-information":
+            if assessment_page.strip():
+                body = "## Assessment Information\n\n" + assessment_page.strip() + "\n"
+            elif assessment_schedule:
+                rows = [
+                    f"| {a.get('name', '')} | {a.get('due', '')} | {a.get('weight', '')} |"
+                    for a in assessment_schedule
+                ]
+                new_table = (
+                    "| Assessment | Due date / week | Weight / pass mark |\n"
+                    "|---|---|---|\n" + "\n".join(rows)
+                )
+                body = re.sub(
+                    r"\|[^\n]*\|\n\|[-| ]*\|\n(\|[^\n]*\|\n?)+",
+                    new_table,
+                    body,
+                    count=1,
+                )
 
         # Lecturer Info: one block per lecturer. The first uses the standalone
         # photo (if provided); the rest use the placeholder headshot.

@@ -599,6 +599,18 @@ def run_pipeline(
           f"({'multi-LAP shift stated' if _mc.shifted_units else 'single-LAP'})",
           file=sys.stderr)
 
+    # --- AssessmentAgent: write the Assessment Information page from the
+    # schedule (+ knowledge repo for criteria/rubric). Falls back to a
+    # deterministic composition if the LLM is unavailable.
+    from .assessment_agent import describe_assessments
+    _assessment_page = describe_assessments(
+        _mc.assessments,
+        knowledge_repo=_repo,
+        course_title=plan.course_title or "",
+    )
+    print(f"[assessment] {len(_assessment_page)} chars, "
+          f"{len(_mc.assessments)} assessments", file=sys.stderr)
+
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(
             template_dir=_tpl,
@@ -618,6 +630,7 @@ def run_pipeline(
             lecturer_email=lecturer_email,
             lecturer_contact=lecturer_contact,
             course_description=_course_description,
+            assessment_page=_assessment_page,
         )
         (workdir / "welcome.md").write_text(clean_md(welcome_md), encoding="utf-8")
         print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, photo={'yes' if _photo else 'placeholder'})", file=sys.stderr)
