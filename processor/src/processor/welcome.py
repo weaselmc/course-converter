@@ -63,6 +63,7 @@ def build_welcome(
     lecturer_email: str = "",
     lecturer_contact: str = "",
     lecturers: list[dict] | None = None,
+    course_description: str = "",
 ) -> tuple[str, list[str]]:
     """Build welcome.md. Returns (markdown, media_files_needed).
 
@@ -265,6 +266,26 @@ def build_welcome(
             f"<!-- CANVAS_PAGE_END -->\n\n"
             + body
         )
+
+    # Insert the course description as page 2 (right after the Home/Wallace page),
+    # so the student sees the course overview + the shifted/combined-unit story
+    # before the detailed pages. Renumber the remaining pages to keep order valid.
+    if course_description.strip():
+        desc_body = "## About this course\n\n" + course_description.strip() + "\n"
+        desc_block = (
+            "<!-- CANVAS_PAGE_START -->\n"
+            "PAGE_TITLE: About this course\n"
+            "PAGE_SLUG: about-this-course\n"
+            "PAGE_TYPE: MODULE\n"
+            "PAGE_ORDER: 2\n"
+            "<!-- CANVAS_PAGE_END -->\n\n"
+            + desc_body
+        )
+        pages_md.insert(1, desc_block)
+        # Bump the order of every page after index 1 by one (Home stays 1,
+        # description is 2, the rest shift up).
+        for idx in range(2, len(pages_md)):
+            pages_md[idx] = re.sub(r"PAGE_ORDER: \d+", "PAGE_ORDER: " + str(idx + 1), pages_md[idx], count=1)
 
     welcome_md = (
         "<!-- CANVAS_MODULE_START -->\n"

@@ -585,6 +585,20 @@ def run_pipeline(
             "photo": _photo,
         })
 
+    # --- DescriptionAgent: write the course description from the merged
+    # structure (+ knowledge repo). States the shifted/combined units
+    # explicitly. Falls back to a deterministic composition if the LLM is
+    # unavailable, so the Welcome page is never empty.
+    from .description_agent import describe_course
+    _course_description = describe_course(
+        _mc,
+        course_title=plan.course_title or "",
+        knowledge_repo=_repo,
+    )
+    print(f"[description] {len(_course_description)} chars "
+          f"({'multi-LAP shift stated' if _mc.shifted_units else 'single-LAP'})",
+          file=sys.stderr)
+
     if _tpl.exists():
         welcome_md, welcome_media = build_welcome(
             template_dir=_tpl,
@@ -603,6 +617,7 @@ def run_pipeline(
             lecturer_name=lecturer_name,
             lecturer_email=lecturer_email,
             lecturer_contact=lecturer_contact,
+            course_description=_course_description,
         )
         (workdir / "welcome.md").write_text(clean_md(welcome_md), encoding="utf-8")
         print(f"[welcome] built welcome.md ({len(welcome_md):,} bytes, photo={'yes' if _photo else 'placeholder'})", file=sys.stderr)
