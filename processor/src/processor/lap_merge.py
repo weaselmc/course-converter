@@ -160,7 +160,11 @@ def parse_lap(doc: SourceDoc, lap_file: str | None = None) -> LapStructure:
     """Parse one LAP's authoritative structure using the deterministic parser
     (LAPDoc) + unit/qualification extraction from the doc text.
 
-    Falls back to text extraction if the LAPDoc parser is unavailable.
+    Hybrid strategy:
+      1. Try the deterministic LAPDoc parser (fast, free, handles F122A14).
+      2. If it returns 0 sessions, fall back to LLM extraction (flexible,
+         handles any template variation).
+      3. Unit codes + qualification always come from the doc text/tables.
     """
     from .cli import _lap_authoritative_data
 
@@ -178,12 +182,111 @@ def parse_lap(doc: SourceDoc, lap_file: str | None = None) -> LapStructure:
         st.lecturer_name = d.get("lecturer_name") or ""
         st.lecturer_email = d.get("lecturer_email") or ""
         st.campus = d.get("campus") or ""
+
+    # Hybrid fallback: if the deterministic parser found 0 sessions but the
+    # LAP clearly has a session schedule (multiple tables), try LLM extraction.
+    if not st.sessions:
+        llm_data = _llm_extract_lap(doc)
+        if llm_data:
+            st.sessions = llm_data.get("sessions") or []
+            if not st.assessments:
+                st.assessments = llm_data.get("assessments") or []
+            if not st.delivery:
+                st.delivery = llm_data.get("delivery") or ""
+            if not st.lecturer_name:
+                st.lecturer_name = llm_data.get("lecturer_name") or ""
+                st.lecturer_email = llm_data.get("lecturer_email") or ""
+                st.campus = llm_data.get("campus") or ""
+
     # Unit codes + qualification come from the doc text/tables (the LAPDoc
     # parser doesn't pull them).
     st.qualification = _extract_qualification(doc)
     # Units = all codes except the qualification (which is the course, not a unit).
     st.units = [u for u in _extract_unit_codes(doc) if u != st.qualification]
     return st
+
+
+def _llm_extract_lap(doc: SourceDoc) -> dict | None:
+    """LLM fallback: send the LAP's tables to the LLM and ask it to extract
+    the course structure (sessions, assessments, lecturer, delivery).
+
+    Returns a dict matching the same shape as _lap_authoritative_data(),
+    or None if the LLM is unavailable or returns unparseable output.
+    """
+    import json
+    from .convert import _chat
+
+    # Build a compact representation of all tables in the LAP
+    tables_md = []
+    for i, s in enumerate(doc.sections):
+        for j, t in enumerate(s.tables or []):
+            if len(t) < 2:  # skip single-row tables
+                continue
+            header = " | ".join((c or "")[:40] for c in t[0])
+            rows = []
+            for row in t[1:]:
+                rows.append(" | ".join((c or "")[:60] for c in row))
+            tables_md.append(
+                f"### Table {i}.{j} ({len(t)} rows)\n"
+                f"Headers: {header}\n"
+                + "\n".join(rows[:25])  # cap at 25 rows
+            )
+    if not tables_md:
+        return None
+
+    tables_text = "\n\n".join(tables_md)
+    # Cap total size to stay within token limits
+    if len(tables_text) > 12000:
+        tables_text = tables_text[:12000] + "\n... [truncated]"
+
+    system = (
+        "You extract structured course data from a TAFE Learning & Assessment Plan. "
+        "Respond with valid JSON only. Do not invent data — only extract what is "
+        "present in the tables. If a field is not present, use an empty string or "
+        "empty list.\n\n"
+        "Return JSON: {\n"
+        '  "sessions": [{"title": "...", "hours": 0, "out_of_class": 0}],\n'
+        '  "assessments": [{"name": "...", "due": "Week N", "weight": "..."}],\n'
+        '  "delivery": "Semester X YYYY",\n'
+        '  "lecturer_name": "...",\n'
+        '  "lecturer_email": "...",\n'
+        '  "campus": "..."\n'
+        "}"
+    )
+
+    user = (
+        f"LAP filename: {doc.filename}\n\n"
+        f"TABLES:\n{tables_text}"
+    )
+
+    try:
+        raw = _chat(system, user, max_tokens=2000, json_mode=True, role="lap_extract")
+        # Strip markdown code fences if present
+        raw = raw.strip()
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[1] if "\n" in raw else raw[3:]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+            raw = raw.strip()
+        data = json.loads(raw)
+        # Validate: sessions must be a list of dicts with "title"
+        if isinstance(data.get("sessions"), list):
+            valid = [s for s in data["sessions"] if isinstance(s, dict) and s.get("title")]
+            data["sessions"] = valid
+        else:
+            data["sessions"] = []
+        if isinstance(data.get("assessments"), list):
+            valid = [a for a in data["assessments"] if isinstance(a, dict) and a.get("name")]
+            data["assessments"] = valid
+        else:
+            data["assessments"] = []
+        print(f"[lap-llm] extracted {len(data['sessions'])} sessions, "
+              f"{len(data['assessments'])} assessments, "
+              f"lecturer={data.get('lecturer_name') or '—'}", file=sys.stderr)
+        return data
+    except Exception as e:
+        print(f"[lap-llm] extraction failed: {e}", file=sys.stderr)
+        return None
 
 
 def _normalize_topic(t: str) -> str:
