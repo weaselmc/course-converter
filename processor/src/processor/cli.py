@@ -777,6 +777,26 @@ def run_pipeline(
 
     out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict(),
                         extra_files=extra_files, extra_media=extra_media)
+
+    # --- ValidatorAgent: cross-check the package against the merged
+    # structure (session count, unit codes, boilerplate placement,
+    # assessment completeness, description page, shifted/combined units).
+    # Saves validation_report.json + .md into the workdir before it's
+    # cleaned up, then prints a summary to stderr.
+    from .validator_agent import run_validation
+    _val_report = run_validation(workdir, _mc, course_title=plan.course_title or "")
+    # Copy the validation reports into the package (so the operator can
+    # review the gaps).
+    _rebuild = False
+    for _vr in ["validation_report.json", "validation_report.md"]:
+        _vr_src = workdir / _vr
+        if _vr_src.exists():
+            extra_files[_vr] = _vr_src.read_text(encoding="utf-8")
+            _rebuild = True
+    if _rebuild:
+        out = build_package(plan, pages_by_file, [i for d in docs for i in d.images], output_zip, report.to_dict(),
+                            extra_files=extra_files, extra_media=extra_media)
+
     shutil.rmtree(workdir, ignore_errors=True)
     print(f"[5/5] package written: {out} ({out.stat().st_size:,} bytes)", file=sys.stderr)
     return report
