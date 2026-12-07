@@ -152,6 +152,9 @@ def describe_course(
     # Basic sanity: if the LLM output is empty or looks like an error, fall back.
     if not llm_out or len(llm_out) < 80:
         return _deterministic_description(mc)
+    # Strip any H1 headings (Canvas page contract forbids # — must use ##).
+    import re
+    llm_out = re.sub(r"^# (?!#)", "## ", llm_out, flags=re.MULTILINE)
     # Ensure the shifted/combined units are present (the whole point). If the
     # LLM dropped them, append a deterministic note so they're not lost.
     if mc.shifted_units and not any(su["code"] in llm_out for su in mc.shifted_units):

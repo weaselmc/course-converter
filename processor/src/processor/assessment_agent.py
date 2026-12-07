@@ -151,4 +151,7 @@ def describe_assessments(
 
     if not llm_out or len(llm_out) < 100:
         return _deterministic_page(assessments, course_title)
+    # Strip any H1 headings (the Canvas page contract forbids # — must use ##).
+    import re
+    llm_out = re.sub(r"^# (?!#)", "## ", llm_out, flags=re.MULTILINE)
     return llm_out
