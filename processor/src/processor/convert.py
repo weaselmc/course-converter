@@ -21,8 +21,20 @@ from .config import settings
 from .models import CoursePlan, PageSpec, Section, SessionSpec, SourceDoc, ValidationIssue
 
 
-def _client() -> AzureOpenAI:
+def _client():
+    """Return the appropriate LLM client.
+
+    Priority:
+      1. OPENAI_COMPATIBLE_BASE_URL — Ollama, vLLM, llama.cpp, etc.
+      2. AZURE_OPENAI_ENDPOINT — Azure OpenAI (App Service / production)
+    """
     settings.require_openai()
+    if settings.openai_compatible_base_url:
+        from openai import OpenAI
+        return OpenAI(
+            base_url=settings.openai_compatible_base_url,
+            api_key="ollama",  # placeholder — Ollama ignores it
+        )
     if settings.openai_api_key:
         return AzureOpenAI(
             azure_endpoint=settings.openai_endpoint,

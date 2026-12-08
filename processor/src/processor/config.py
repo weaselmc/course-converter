@@ -16,6 +16,8 @@ class Settings:
     openai_api_key: str = ""
     openai_deployment: str = "gpt-4o"
     openai_api_version: str = "2024-06-01"
+    # OpenAI-compatible API (Ollama, vLLM, llama.cpp, etc.)
+    openai_compatible_base_url: str = ""
 
     # Azure AI Document Intelligence
     di_endpoint: str = ""
@@ -35,6 +37,7 @@ class Settings:
             openai_api_key=os.environ.get("AZURE_OPENAI_API_KEY", ""),
             openai_deployment=os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4o"),
             openai_api_version=os.environ.get("AZURE_OPENAI_API_VERSION", "2024-06-01"),
+            openai_compatible_base_url=os.environ.get("OPENAI_COMPATIBLE_BASE_URL", ""),
             di_endpoint=os.environ.get("AZURE_DI_ENDPOINT", ""),
             di_api_key=os.environ.get("AZURE_DI_API_KEY", ""),
             max_conversion_retries=int(os.environ.get("MAX_RETRIES", "3")),
@@ -45,8 +48,10 @@ class Settings:
         )
 
     def require_openai(self) -> None:
-        if not self.openai_endpoint:
-            raise RuntimeError("AZURE_OPENAI_ENDPOINT is not set")
+        if not self.openai_endpoint and not self.openai_compatible_base_url:
+            raise RuntimeError(
+                "AZURE_OPENAI_ENDPOINT or OPENAI_COMPATIBLE_BASE_URL is not set"
+            )
 
     def require_di(self) -> None:
         if not self.di_endpoint:

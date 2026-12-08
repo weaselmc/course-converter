@@ -529,11 +529,23 @@ def build_merged(
     for lap_doc in laps:
         lap_file = None
         if input_path:
-            try:
-                _p = Path(input_path) / lap_doc.filename
-                if _p.exists():
-                    lap_file = str(_p)
-            except Exception:
-                lap_file = None
+            _base = Path(input_path)
+            # Try direct path first (flat upload dir)
+            _p = _base / lap_doc.filename
+            if _p.exists():
+                lap_file = str(_p)
+            else:
+                # Search subdirectories (local testing / nested uploads)
+                for _f in _base.rglob(lap_doc.filename):
+                    if _f.is_file():
+                        lap_file = str(_f)
+                        break
+                if lap_file is None:
+                    # Fuzzy: search by basename (handle path-prefixed filenames)
+                    _bn = Path(lap_doc.filename).name
+                    for _f in _base.rglob(_bn):
+                        if _f.is_file():
+                            lap_file = str(_f)
+                            break
         structures.append(parse_lap(lap_doc, lap_file))
     return merge_laps(structures)
